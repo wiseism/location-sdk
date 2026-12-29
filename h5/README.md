@@ -29,3 +29,8 @@ node h5/test/trajectory.cjs build-h5/location_sdk.js benchmark_results/dataset.j
 `trajectory.cjs` 会对整条 60 s 轨迹断言 RMSE、平均误差、CEP50/CEP95、最大误差、
 相对原始 GNSS 的 RMSE 改善以及圆围栏 `entered`/`exited` 事件时刻；CI 中由
 `.github/workflows/h5.yml` 自动执行并上传 `h5-trajectory-report`。
+
+浏览器层由 `browser.html` + `browser-harness.js` 在 headless Chromium 中运行，
+`h5.yml` 分别用桌面视口/UA 与移动端视口/DPR/Mobile UA 跑 PC Web、手机 Web 两套
+profile，再由 `check_browser_report.cjs` 校验并输出报告（artifact
+`web-browser-trajectory-reports`）。

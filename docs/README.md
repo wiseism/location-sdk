@@ -27,4 +27,5 @@ CI 共 4 条工作流：
   `kotlinc` 编译检查、NDK 构建 arm64-v8a/x86_64 并校验导出的 JNI 符号
 - `ios.yml`：CMake/Xcode 构建 iOS arm64 核心静态库，`swiftc -typecheck` 校验
   Swift 包装与 `CLocationSDK` modulemap，并在 macOS 宿主上运行 Swift 整条轨迹回归
-- `h5.yml`：Emscripten/embind 构建 WASM，Node 冒烟测试 + 整条轨迹 RMSE/CEP/事件回归
+- `h5.yml`：Emscripten/embind 构建 WASM，Node 冒烟 + 整条轨迹回归，并用 headless
+  Chromium 分别在 PC Web 与手机 Web profile 下运行浏览器轨迹回归

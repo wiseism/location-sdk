@@ -70,6 +70,19 @@ RMSE/CEP 与围栏事件。三端共同使用以下实测值与回归门禁：
 - iOS：`ios.yml` 中 Swift 包装 + macOS 宿主机核心静态库编译为可执行文件回放，artifact `ios-trajectory-report`
 - 三端报告数值完全一致（RMSE 4.289246 m、CEP50 3.674041 m、CEP95 7.601308 m、最大误差 9.797581 m、事件 23.0 s / 32.1 s）
 
+### 浏览器层回归（PC Web / 手机 Web，区别于 Node）
+
+Node 只验证 WASM 算法引擎本身；`h5.yml` 额外启动本地 HTTP 服务，用真实 headless
+Chromium 加载 `location_sdk.js` + `.wasm`、`fetch` 数据集并在浏览器 DOM 中回放整条轨迹：
+
+- PC Web：1440×813 视口、DPR 1、桌面 UA、`touch=false`
+- 手机 Web：500×757 视口、DPR 3、Mobile UA、`touch=true`（移动端视口/DPR/触摸环境）
+
+两套浏览器 profile 均通过同一组 RMSE/CEP/事件门禁，报告分别写入
+`pc_web_trajectory_report.json`、`mobile_web_trajectory_report.json`，由
+`web-browser-trajectory-reports` artifact 上传（`h5/test/browser.html` +
+`h5/test/browser-harness.js` + `h5/test/check_browser_report.cjs`）。
+
 备注：C++ 引擎默认开启自适应过程噪声（Python 回放脚本使用固定 PSD），因此 RMSE 与
 事件时刻略有差异；测试所用门禁已经过实测确认。H5 测试还推动了核心修复：Hampel
 速度门限对不足 0.5 s 的异步多源样本（如 GNSS 后 0.1 s 到达的 WiFi）不再误判。
