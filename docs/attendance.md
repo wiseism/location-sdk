@@ -1,0 +1,93 @@
+# 考勤打卡（Attendance Check-in）
+
+面向“办公地点 x 米范围内算打卡成功”的真实需求，基于 LocationSDK 的
+`LocationEngine` 实现。核心实现位于 `core/include/location_sdk/attendance.hpp`、
+`core/src/attendance.cpp`，CLI 位于 `tools/cpp/attendance_cli.cpp`。
+
+## 配置项
+
+| 配置 | 字段 | 说明 |
+|---|---|---|
+| 办公地点 | `AttendanceConfig::office` | WGS-84 经纬度（`GeoPoint`） |
+| 打卡半径 x 米 | `AttendanceConfig::radius_m` | 可配置，必须为有限正数；默认 50 m |
+| 办公地点名称 | `AttendanceConfig::office_name` | 可选，写入纯文本记录 |
+
+`radius_m` 每次调用 `AttendanceService(config).check_in(punch)` 时生效，不同配置
+可得到不同结果（单测 `attendance_radius_configuration_controls_boundary` 覆盖）。
+
+## 算法与 SDK 调用链
+
+1. `AttendanceService::check_in` 校验配置与请求（非空用户编号、有限且在合法范围的
+   经纬度/时间戳/精度）。
+2. 以办公地点为原点创建 `LocationEngine`，并注册圆心 `(0, 0)`、半径
+   `config.radius_m` 的圆形 `Geofence`。
+3. 为了严格实现“x 米范围内都算成功”，围栏配置显式关闭概率门限并清零滞回：
+   `use_confidence = false`、`enter_margin_m = 0`、`exit_margin_m = 0`、
+   `min_dwell_ms = 0`、`exit_grace_ms = 0`。边界 `distance == x` 时
+   `signed_distance_m == 0`，按 `>= 0` 判定为范围内。
+4. 将上报位置封装为 `PositionMeasurement`，调用 `LocationEngine::ingest`
+   经过 SDK 异常点门控、多源融合与 Kalman 滤波；随后读取
+   `geofence_state("office")`。
+5. 仅当测量被 SDK 接受且围栏状态为 `kInside` 时打卡成功（`SUCCESS`）；
+   被异常点门控拒绝时返回 `INVALID_MEASUREMENT`，不会误判为成功。
+   距离为 SDK 局部 ENU 平面下的水平距离（`hypot(east, north)`）。
+
+## 结果状态
+
+| status | success | 含义 |
+|---|---|---|
+| `SUCCESS` | true | 在 x 米范围内 |
+| `OUTSIDE` | false | 超出 x 米范围 |
+| `INVALID_MEASUREMENT` | false | 定位测量被 SDK 拒绝（如精度超过 100 m，reason=`invalid_accuracy`） |
+| `INVALID_REQUEST` | false | 用户编号为空、位置/时间/精度非法 |
+| `INVALID_CONFIG` | false | 办公地点非法或 `radius_m <= 0` |
+
+## 纯文本记录格式
+
+每个打卡请求追加一行制表符分隔的纯文本，包含打卡时间、用户编号、定位地理地址：
+
+```text
+time=<time>\tuser_id=<id>\taddress=<latitude,longitude>\tresult=<status>\tdistance_m=<...>\tradius_m=<...>\toffice=<name>\taccuracy_m=<...>
+```
+
+说明：离线 SDK 不依赖网络逆地理编码，“定位地理地址”记录为 WGS-84 坐标文本
+`latitude,longitude`（6 位小数）；如需街道地址可由调用方接入逆地理编码后替换
+`address` 字段。字段中的制表符/换行会被替换为空格，保证一行一条记录。
+`append_attendance_record` 以追加模式写入文件（不存在时创建），并在末尾补换行。
+
+CI 实际产物示例（`attendance-record` artifact）：
+
+```text
+time=2026-12-29T10:15:30+08:00	user_id=U1001	address=31.820600,117.227200	result=SUCCESS	distance_m=0.000	radius_m=50.000	office=Hefei HQ	accuracy_m=5.000
+time=2026-12-29T10:16:00+08:00	user_id=U1002	address=31.820600,117.228200	result=OUTSIDE	distance_m=94.677	radius_m=50.000	office=	accuracy_m=5.000
+```
+
+## CLI 用法
+
+```bash
+./build/tools/cpp/attendance_cli \
+  --office-lat 31.8206 --office-lon 117.2272 --radius-m 50 \
+  --office-name "Hefei HQ" --user-id U1001 \
+  --lat 31.8206 --lon 117.2272 --accuracy-m 5 --source gnss \
+  --time 2026-12-29T10:15:30+08:00 \
+  --log attendance.log
+```
+
+未传 `--time` 时使用当前 Unix 时间并格式化为 UTC `YYYY-MM-DDTHH:MM:SSZ`；
+也支持 `--timestamp-s <epoch>`。解析/参数非法返回退出码 2，日志写入失败返回 3，
+其余完成判定返回 0（结果通过输出与日志中的 `result=` 字段区分）。
+
+## 测试与 GitHub Actions
+
+- `core/tests/test_attendance.cpp` 新增 7 个单测：范围内成功与纯文本字段、范围外拒绝、
+  半径配置项控制边界、异常精度测量拒绝、非法配置/请求、纯文本日志追加与追加失败、
+  UTC 时间格式化。C++ 单测总数 72。
+- `.github/workflows/ci.yml` 的 `core` job 新增 “Attendance check-in CLI smoke test”：
+  在 runner 上编译 `attendance_cli`，执行范围内成功与范围外失败两次打卡，校验
+  `result=SUCCESS` / `result=OUTSIDE`、日志 2 行，并上传 `attendance-record`
+  artifact（含 `attendance.log` 与两次 CLI 输出）。
+- 2026-12-29 提交 `4755d9d` 的验证结果：`CI` run `52494175631`（core、
+  core-sanitizers、python 全通过，包含 ASan/UBSan 下运行新增单测）、
+  `H5 Binding CI` run `52494175496` success、`Android Binding CI` run
+  `52494175501` success；`iOS Binding CI` run `52494175503` 因 macOS runner
+  排队处于 queued（iOS 核心静态库同样会编译新增的 `attendance.cpp`）。

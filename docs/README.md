@@ -9,6 +9,7 @@
 | [algorithms.md](algorithms.md) | 各算法数学模型、参数与实现细节 |
 | [api.md](api.md) | C ABI 与各语言绑定接口说明 |
 | [performance.md](performance.md) | CI 实测性能数据、离线回放精度对比 |
+| [attendance.md](attendance.md) | 考勤打卡：可配置 x 米范围判定、纯文本记录、CLI 与 CI 验证 |
 
 ## 快速验证（以 GitHub Actions 为准）
 
@@ -20,7 +21,8 @@ gh run download <run-id> -R wiseism/location-sdk -D artifacts
 
 CI 共 4 条工作流：
 
-- `ci.yml`：`core`（Release 编译 + 61 个单测 + benchmark + 纯 C API 消费者）、
+- `ci.yml`：`core`（Release 编译 + 72 个单测 + benchmark + 纯 C API 消费者 +
+  考勤打卡 CLI 冒烟与纯文本记录 artifact）、
   `core-sanitizers`（ASan + UBSan 下重跑单测）、`python`（纯 Python 参考实现单测 +
   合成数据生成 + 离线回放）
 - `android.yml`：JDK 宿主侧 JNI 冒烟测试 + 整条轨迹 RMSE/CEP/围栏事件回归、
