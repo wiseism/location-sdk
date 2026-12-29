@@ -15,8 +15,13 @@
 
 构建由 GitHub Actions `Android Binding CI` 的 `android-demo-apk` job 完成：
 使用 runner 自带的 Android SDK/NDK/build-tools，经 `aapt2` + `javac` + `d8` +
-`zipalign` + `apksigner`（debug 签名）生成 `location-attendance-demo-debug.apk`，
-并上传 artifact `location-attendance-demo-apk`。本地不编译。
+`zipalign` + `apksigner` 生成 `location-attendance-demo-debug.apk`，并上传
+artifact `location-attendance-demo-apk`。本地不编译。
+
+签名固定使用仓库内提交的测试专用 debug keystore `android-demo/debug.keystore`
+（alias `androiddebugkey`，口令 `android`，仅用于测试安装，不可用于正式发布）；
+同一签名保证后续构建可直接覆盖安装升级，无需卸载。`apk-verify.txt` 同时记录
+v1/v2/v3 校验结果与证书 SHA-256 指纹，可用于核对签名一致。
 
 安装测试：
 

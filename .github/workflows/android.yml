@@ -157,16 +157,15 @@ jobs:
           (cd build-apk/staging && zip -r -9 ../unsigned.apk .)
 
           "$BUILD_TOOLS/zipalign" -f -p 4 build-apk/unsigned.apk build-apk/aligned.apk
-          keytool -genkeypair -keystore build-apk/debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA -keysize 2048 -validity 10000
+          test -f android-demo/debug.keystore
           "$BUILD_TOOLS/apksigner" sign \
-            --ks build-apk/debug.keystore --ks-pass pass:android \
+            --ks android-demo/debug.keystore --ks-pass pass:android \
             --key-pass pass:android --ks-key-alias androiddebugkey \
             --out build-apk/location-attendance-demo-debug.apk build-apk/aligned.apk
           "$BUILD_TOOLS/apksigner" verify --verbose build-apk/location-attendance-demo-debug.apk \
             | tee build-apk/apk-verify.txt
+          "$BUILD_TOOLS/apksigner" verify --print-certs build-apk/location-attendance-demo-debug.apk \
+            | tee -a build-apk/apk-verify.txt
           unzip -l build-apk/location-attendance-demo-debug.apk \
             | grep -E 'AndroidManifest.xml|resources.arsc|classes.dex|liblocation_sdk_jni.so'
           ls -lh build-apk/location-attendance-demo-debug.apk
