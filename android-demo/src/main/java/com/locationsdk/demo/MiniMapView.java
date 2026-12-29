@@ -151,7 +151,7 @@ public class MiniMapView extends View {
         canvas.drawCircle(userX, userY, UiKit.dp(ctx, 7), paint);
     }
 
-    private static void drawBlock(Canvas canvas, float left, float top, float right, float bottom,
+    private void drawBlock(Canvas canvas, float left, float top, float right, float bottom,
             float radius, Paint paint) {
         rect.set(left, top, right, bottom);
         canvas.drawRoundRect(rect, radius, radius, paint);
