@@ -118,8 +118,9 @@ OutlierDecision OutlierDetector::check(const TimedLocalPoint& sample, double pre
     return decision;
   }
 
-  // Hampel gate on step speeds (only meaningful when moving samples arrive).
-  if (raw_dt >= config_.min_dt_s && speed_hampel_.is_outlier(implied_speed)) {
+  // Hampel gate on step speeds; skip samples arriving faster than the Hampel
+  // minimum dt (asynchronous multi-source bursts where implied speed is noise).
+  if (raw_dt >= config_.hampel_min_dt_s && speed_hampel_.is_outlier(implied_speed)) {
     decision.accept = false;
     decision.reason = OutlierReason::kHampel;
     return decision;

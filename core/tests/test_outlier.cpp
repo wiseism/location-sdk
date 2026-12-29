@@ -112,6 +112,25 @@ TEST_CASE(detector_hampel_stage_rejects_step_speed_spike) {
   CHECK(spike.reason == OutlierReason::kHampel);
 }
 
+TEST_CASE(detector_hampel_ignores_fast_async_multisource_samples) {
+  OutlierDetector detector;
+  CHECK(detector.check(make_sample(0.0, 0.0, 0.0, 10.0)).accept);
+  CHECK(detector.check(make_sample(1.0, 3.0, 0.0, 10.0)).accept);
+  CHECK(detector.check(make_sample(2.0, 6.0, 0.0, 10.0)).accept);
+  CHECK(detector.check(make_sample(3.0, 9.0, 0.0, 10.0)).accept);
+
+  // WiFi-like sample 0.1 s after GNSS with an 8 m offset (implied ~80 m/s)
+  // passes the motion gate but must not be Hampel-rejected as a speed spike.
+  const auto async_wifi = detector.check(make_sample(3.1, 10.0, 8.0, 12.0));
+  CHECK(async_wifi.accept);
+  CHECK(async_wifi.reason == OutlierReason::kNone);
+
+  // A genuine one-second step-speed spike is still caught by Hampel.
+  const auto spike = detector.check(make_sample(4.1, 40.0, 8.0, 10.0));
+  CHECK(!spike.accept);
+  CHECK(spike.reason == OutlierReason::kHampel);
+}
+
 TEST_CASE(density_filter_removes_isolated_drift_points) {
   std::vector<TimedLocalPoint> samples;
   for (int i = 0; i < 5; ++i) samples.push_back(make_sample(i, 1.0 * i, 0.5 * i, 5.0));

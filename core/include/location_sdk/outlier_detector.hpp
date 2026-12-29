@@ -25,6 +25,10 @@ struct OutlierConfig {
   double hampel_threshold = 4.0;
   /// Floor for MAD (m/s) so ordinary walking/running never triggers Hampel.
   double hampel_min_mad_mps = 2.0;
+  /// Minimum timestamp gap for the Hampel step-speed gate. Asynchronous
+  /// multi-source samples (e.g. WiFi arriving 0.1 s after GNSS) have noisy
+  /// implied speeds dominated by measurement error, so they bypass Hampel.
+  double hampel_min_dt_s = 0.5;
   /// Batch density clustering radius and minimum neighbors (including self).
   double density_radius_m = 30.0;
   int density_min_neighbors = 3;
