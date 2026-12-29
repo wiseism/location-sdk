@@ -33,12 +33,42 @@ jobs:
       - name: Verify pure-C consumer of the C API
         run: ./build/tools/cpp/location_c_api_consumer
 
+      - name: Attendance check-in CLI smoke test
+        run: |
+          rm -f benchmark_results/attendance.log
+          ./build/tools/cpp/attendance_cli \
+            --office-lat 31.8206 --office-lon 117.2272 --radius-m 50 \
+            --office-name "Hefei HQ" --user-id U1001 \
+            --lat 31.8206 --lon 117.2272 --accuracy-m 5 --source gnss \
+            --time 2026-12-29T10:15:30+08:00 \
+            --log benchmark_results/attendance.log | tee benchmark_results/attendance_cli_inside.txt
+          grep -q "result=SUCCESS" benchmark_results/attendance_cli_inside.txt
+          ./build/tools/cpp/attendance_cli \
+            --office-lat 31.8206 --office-lon 117.2272 --radius-m 50 \
+            --user-id U1002 \
+            --lat 31.8206 --lon 117.2282 --accuracy-m 5 --source gnss \
+            --time 2026-12-29T10:16:00+08:00 \
+            --log benchmark_results/attendance.log | tee benchmark_results/attendance_cli_outside.txt
+          grep -q "result=OUTSIDE" benchmark_results/attendance_cli_outside.txt
+          test "$(wc -l < benchmark_results/attendance.log)" -eq 2
+          cat benchmark_results/attendance.log
+
       - name: Upload benchmark result
         uses: actions/upload-artifact@v7
         with:
           name: benchmark-result
           path: benchmark_results/benchmark.json
           if-no-files-found: warn
+
+      - name: Upload attendance plain-text record
+        uses: actions/upload-artifact@v7
+        with:
+          name: attendance-record
+          path: |
+            benchmark_results/attendance.log
+            benchmark_results/attendance_cli_inside.txt
+            benchmark_results/attendance_cli_outside.txt
+          if-no-files-found: error
 
   core-sanitizers:
     name: Core ASan + UBSan
