@@ -1,10 +1,10 @@
+cmake_minimum_required(VERSION 3.18)
+project(location_sdk_wasm LANGUAGES C CXX)
+
 if(NOT EMSCRIPTEN)
   message(STATUS "h5 WASM build requires Emscripten toolchain; skipping")
   return()
 endif()
-
-cmake_minimum_required(VERSION 3.18)
-project(location_sdk_wasm LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

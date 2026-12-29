@@ -42,7 +42,8 @@ jobs:
           fi
           test -n "$NDK_DIR" && test -d "$NDK_DIR"
           echo "Using NDK: $NDK_DIR"
-          API_LEVEL="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" | sed 's/^android-//' | sort -n | tail -1)"
+          API_LEVEL="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" | sed 's/^android-//' | grep -E '^[0-9]+$' | sort -n | tail -1)"
+          test -n "$API_LEVEL"
           echo "Using Android platform: android-${API_LEVEL}"
           for ABI in arm64-v8a x86_64; do
             cmake -S android/src/main/cpp -B "build-android-$ABI" \
