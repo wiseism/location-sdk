@@ -1,0 +1,26 @@
+# Android 考勤打卡测试 App
+
+用于在真实 Android 手机上测试考勤打卡需求的最小原生应用（无 AndroidX/Gradle 外部依赖）：
+
+- 调用系统 `LocationManager` 获取真实定位（GPS/网络，首次请求定位权限）。
+- 通过 JNI 调用共享 C++ core 的 `AttendanceService`（`core/src/attendance.cpp`）：
+  办公地点 x 米范围内打卡成功，半径可配置。
+- 以纯文本追加记录到应用私有文件 `filesDir/attendance.log`，包含打卡时间、
+  用户编号、定位地理地址（`latitude,longitude`）以及结果、距离、半径、精度。
+- 勾选“以本次定位作为办公地点”可直接验证范围内成功；取消勾选或修改半径/坐标
+  可验证范围外失败。
+
+构建由 GitHub Actions `Android Binding CI` 的 `android-demo-apk` job 完成：
+使用 runner 自带的 Android SDK/NDK/build-tools，经 `aapt2` + `javac` + `d8` +
+`zipalign` + `apksigner`（debug 签名）生成 `location-attendance-demo-debug.apk`，
+并上传 artifact `location-attendance-demo-apk`。本地不编译。
+
+安装测试：
+
+```bash
+adb install -r location-attendance-demo-debug.apk
+```
+
+首次打开授予定位权限，点击“定位并打卡”；如需直接测试成功可勾选
+“以本次定位作为办公地点”，或在获取一次定位后点击“把上次定位填入办公地点”。
+纯文本记录位于应用私有目录 `files/attendance.log`，界面中会直接显示完整内容。

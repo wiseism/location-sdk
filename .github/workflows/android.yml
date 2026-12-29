@@ -81,3 +81,101 @@ jobs:
               | grep -q 'Java_com_locationsdk_NativeEngine_nativePollEvent'
           done
           echo "NDK artifacts verified"
+
+  android-demo-apk:
+    name: Android attendance demo APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Locate Android build tools
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          test -d "$SDK"
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)"
+          fi
+          API_LEVEL="$(ls "$SDK/platforms" | sed 's/^android-//' | grep -E '^[0-9]+$' | sort -n | tail -1)"
+          BUILD_TOOLS="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
+          ANDROID_JAR="$SDK/platforms/android-${API_LEVEL}/android.jar"
+          test -d "$NDK_DIR" && test -n "$API_LEVEL" && test -d "$BUILD_TOOLS" && test -f "$ANDROID_JAR"
+          command -v javac >/dev/null
+          command -v keytool >/dev/null
+          command -v zip >/dev/null
+          {
+            echo "NDK_DIR=$NDK_DIR"
+            echo "API_LEVEL=$API_LEVEL"
+            echo "BUILD_TOOLS=$BUILD_TOOLS"
+            echo "ANDROID_JAR=$ANDROID_JAR"
+          } >> "$GITHUB_ENV"
+          echo "NDK: $NDK_DIR"
+          echo "Platform: android-$API_LEVEL"
+          echo "Build tools: $BUILD_TOOLS"
+
+      - name: Build demo native JNI libraries
+        run: |
+          for ABI in arm64-v8a x86_64; do
+            cmake -S android-demo/src/main/cpp -B "build-demo-$ABI" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM="android-${API_LEVEL}" \
+              -DCMAKE_BUILD_TYPE=Release
+            cmake --build "build-demo-$ABI" --parallel
+            test -f "build-demo-$ABI/liblocation_sdk_jni.so"
+          done
+
+      - name: Build and sign debug APK (aapt2 + javac + d8 + apksigner)
+        run: |
+          set -euo pipefail
+          rm -rf build-apk
+          mkdir -p build-apk/classes build-apk/gen build-apk/dex \
+            build-apk/staging/lib/arm64-v8a build-apk/staging/lib/x86_64
+
+          "$BUILD_TOOLS/aapt2" compile --dir android-demo/src/main/res -o build-apk/res.zip
+          "$BUILD_TOOLS/aapt2" link -o build-apk/base.apk \
+            -I "$ANDROID_JAR" \
+            --manifest android-demo/src/main/AndroidManifest.xml \
+            --java build-apk/gen \
+            --target-sdk-version "$API_LEVEL" \
+            build-apk/res.zip
+
+          find android-demo/src/main/java build-apk/gen -name '*.java' > build-apk/sources.txt
+          cat build-apk/sources.txt
+          javac -encoding UTF-8 -source 1.8 -target 1.8 -Xlint:-options \
+            -classpath "$ANDROID_JAR" \
+            -d build-apk/classes @build-apk/sources.txt
+
+          "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --output build-apk/dex \
+            $(find build-apk/classes -name '*.class')
+          test -f build-apk/dex/classes.dex
+
+          cp build-apk/dex/classes.dex build-apk/staging/classes.dex
+          cp build-demo-arm64-v8a/liblocation_sdk_jni.so build-apk/staging/lib/arm64-v8a/
+          cp build-demo-x86_64/liblocation_sdk_jni.so build-apk/staging/lib/x86_64/
+          cp build-apk/base.apk build-apk/unsigned.apk
+          (cd build-apk/staging && zip -r -9 ../unsigned.apk .)
+
+          "$BUILD_TOOLS/zipalign" -f -p 4 build-apk/unsigned.apk build-apk/aligned.apk
+          keytool -genkeypair -keystore build-apk/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build-apk/debug.keystore --ks-pass pass:android \
+            --key-pass pass:android --ks-key-alias androiddebugkey \
+            --out build-apk/location-attendance-demo-debug.apk build-apk/aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose build-apk/location-attendance-demo-debug.apk \
+            | tee build-apk/apk-verify.txt
+          unzip -l build-apk/location-attendance-demo-debug.apk \
+            | grep -E 'AndroidManifest.xml|resources.arsc|classes.dex|liblocation_sdk_jni.so'
+          ls -lh build-apk/location-attendance-demo-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: location-attendance-demo-apk
+          path: |
+            build-apk/location-attendance-demo-debug.apk
+            build-apk/apk-verify.txt
+          if-no-files-found: error
