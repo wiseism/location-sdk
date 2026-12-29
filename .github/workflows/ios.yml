@@ -41,3 +41,32 @@ jobs:
             -Xcc -I"$PWD/core/include" \
             ios/LocationSDK/LocationSDK.swift
           echo "Swift wrapper typecheck OK"
+
+      - name: Build core static library for macOS host
+        run: |
+          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release \
+            -DLOCATION_SDK_BUILD_TESTS=OFF -DLOCATION_SDK_BUILD_BENCHMARKS=OFF
+          cmake --build build-macos --parallel --target location_sdk
+
+      - name: Generate synthetic trajectory dataset
+        run: python3 tools/generate_dataset.py --out benchmark_results/dataset.jsonl --duration 60 --seed 42
+
+      - name: Swift trajectory regression on macOS host (RMSE / CEP / geofence events)
+        run: |
+          LIB="$(find build-macos -name 'liblocation_sdk.a' | head -1)"
+          test -n "$LIB"
+          mkdir -p build-swift
+          xcrun swiftc -O \
+            -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
+            -Xcc -I"$PWD/core/include" \
+            ios/LocationSDK/LocationSDK.swift ios/test/TrajectoryRegression.swift \
+            "$LIB" -lc++ -o build-swift/trajectory_regression
+          ./build-swift/trajectory_regression benchmark_results/dataset.jsonl benchmark_results/ios_trajectory_report.json
+
+      - name: Upload iOS trajectory report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-trajectory-report
+          path: benchmark_results/ios_trajectory_report.json
+          if-no-files-found: warn

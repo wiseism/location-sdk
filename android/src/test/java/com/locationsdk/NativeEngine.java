@@ -6,19 +6,19 @@ package com.locationsdk;
  * exported by location_sdk_jni.cpp resolve without extra registration.
  */
 public final class NativeEngine {
-    private static native long nativeCreate(double lat, double lon, double alt);
-    private static native void nativeDestroy(long handle);
-    private static native boolean nativeAddCircleFence(
+    static native long nativeCreate(double lat, double lon, double alt);
+    static native void nativeDestroy(long handle);
+    static native boolean nativeAddCircleFence(
             long handle, String id, double cx, double cy, double radius,
             long minDwellMs, long exitGraceMs, double enterMarginM, double exitMarginM);
-    private static native boolean nativeAddPolygonFence(
+    static native boolean nativeAddPolygonFence(
             long handle, String id, double[] coordinates,
             long minDwellMs, long exitGraceMs, double enterMarginM, double exitMarginM);
-    private static native int nativeGeofenceState(long handle, String id);
-    private static native double[] nativeIngest(
+    static native int nativeGeofenceState(long handle, String id);
+    static native double[] nativeIngest(
             long handle, double timestampS, double lat, double lon, double alt,
             double accuracyM, int source, double trust);
-    private static native double[] nativePollEvent(long handle, String[] idHolder);
+    static native double[] nativePollEvent(long handle, String[] idHolder);
 
     private static void check(boolean condition, String message) {
         if (!condition) {

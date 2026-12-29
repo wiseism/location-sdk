@@ -27,6 +27,26 @@ jobs:
           javac -d build-host/classes android/src/test/java/com/locationsdk/NativeEngine.java
           java -Djava.library.path="$PWD/build-host" -cp build-host/classes com.locationsdk.NativeEngine
 
+      - name: Generate synthetic trajectory dataset
+        run: python3 tools/generate_dataset.py --out benchmark_results/dataset.jsonl --duration 60 --seed 42
+
+      - name: Host JNI trajectory regression (RMSE / CEP / geofence events)
+        run: |
+          mkdir -p build-host/classes
+          javac -d build-host/classes \
+            android/src/test/java/com/locationsdk/NativeEngine.java \
+            android/src/test/java/com/locationsdk/TrajectoryRegression.java
+          java -Djava.library.path="$PWD/build-host" -cp build-host/classes \
+            com.locationsdk.TrajectoryRegression benchmark_results/dataset.jsonl benchmark_results/android_trajectory_report.json
+
+      - name: Upload Android trajectory report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-trajectory-report
+          path: benchmark_results/android_trajectory_report.json
+          if-no-files-found: warn
+
       - name: Kotlin wrapper compile check
         run: |
           command -v kotlinc >/dev/null || { echo "kotlinc not available on runner"; exit 1; }
