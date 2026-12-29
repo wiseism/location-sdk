@@ -1,0 +1,46 @@
+# Build directories
+build/
+cmake-build-*/
+out/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.gcda
+*.gcno
+*.profraw
+*.profdata
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+dist/
+wheelhouse/
+
+# Node / H5
+node_modules/
+h5/dist/
+
+# Android / iOS
+android/.gradle/
+android/build/
+android/local.properties
+ios/build/
+DerivedData/
+
+# Benchmark / replay outputs
+benchmark_results/
+*.jfr

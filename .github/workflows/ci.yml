@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Core (C++17) build, tests, benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Benchmark (performance data)
+        run: |
+          mkdir -p benchmark_results
+          ./build/tools/cpp/location_benchmark | tee benchmark_results/benchmark.json
+
+      - name: Upload benchmark result
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-result
+          path: benchmark_results/benchmark.json
+          if-no-files-found: warn
+
+  core-sanitizers:
+    name: Core ASan + UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure with sanitizers
+        run: cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DLOCATION_SDK_ENABLE_SANITIZERS=ON -DLOCATION_SDK_BUILD_BENCHMARKS=OFF
+
+      - name: Build
+        run: cmake --build build-san --parallel
+
+      - name: Unit tests under sanitizers
+        run: ctest --test-dir build-san --output-on-failure
+
+  python:
+    name: Python reference implementation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Python reference tests
+        run: |
+          if [ -d python/tests ]; then
+            python -m unittest discover -s python/tests -v
+          else
+            echo "python tests not present yet, skipping"
+          fi
