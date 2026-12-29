@@ -106,8 +106,9 @@ public final class LocationEngine {
         let count = Int(ls_engine_poll_geofence_events(handle, &buffer, Int32(maxEvents)))
         return (0..<count).map { i in
             var ev = buffer[i]
+            let idCapacity = MemoryLayout.size(ofValue: ev.geofence_id)
             let id = withUnsafePointer(to: &ev.geofence_id) { ptr in
-                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MemoryLayout.size(ofValue: ev.geofence_id))) {
+                ptr.withMemoryRebound(to: CChar.self, capacity: idCapacity) {
                     String(cString: $0)
                 }
             }
