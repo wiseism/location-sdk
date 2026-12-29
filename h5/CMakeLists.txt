@@ -14,6 +14,7 @@ set(LOCATION_SDK_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../core location_sdk_core)
 
 add_executable(location_sdk_wasm src/location_sdk_wasm.cpp)
+set_target_properties(location_sdk_wasm PROPERTIES OUTPUT_NAME location_sdk)
 target_link_libraries(location_sdk_wasm PRIVATE location_sdk::location_sdk)
 target_link_options(location_sdk_wasm PRIVATE
   -lembind
@@ -21,5 +22,5 @@ target_link_options(location_sdk_wasm PRIVATE
   -sEXPORT_NAME=createLocationSdkModule
   -sALLOW_MEMORY_GROWTH=1
   -sEXPORTED_RUNTIME_METHODS=['ccall','cwrap']
-  -sENVIRONMENT=web,worker
+  -sENVIRONMENT=web,worker,node
 )

@@ -1,0 +1,28 @@
+name: H5 Binding CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  h5-wasm:
+    name: H5 WASM build + Node smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: mymindstorm/setup-emsdk@v16
+
+      - name: Build WASM module (Emscripten/embind)
+        run: |
+          emcmake cmake -S h5 -B build-h5 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-h5 --parallel
+          ls -l build-h5/location_sdk.js build-h5/location_sdk.wasm
+
+      - name: Node smoke test
+        run: node h5/test/smoke.cjs "$PWD/build-h5/location_sdk.js"

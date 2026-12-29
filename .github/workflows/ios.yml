@@ -1,0 +1,43 @@
+name: iOS Binding CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-binding:
+    name: iOS core + Swift wrapper
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build core static library for iOS (arm64)
+        run: |
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "Using iPhoneOS SDK ${SDK_VERSION}"
+          cmake -G Xcode -S . -B build-ios \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${SDK_VERSION}" \
+            -DLOCATION_SDK_BUILD_TESTS=OFF \
+            -DLOCATION_SDK_BUILD_BENCHMARKS=OFF
+          cmake --build build-ios --config Release --target location_sdk -- -quiet
+          find build-ios -name 'liblocation_sdk*.a' -print
+
+      - name: Swift wrapper typecheck against CLocationSDK module
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          xcrun --sdk iphoneos swiftc -typecheck \
+            -target "arm64-apple-ios${SDK_VERSION}" \
+            -sdk "${SDK_PATH}" \
+            -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
+            -Xcc -I"$PWD/core/include" \
+            ios/LocationSDK/LocationSDK.swift
+          echo "Swift wrapper typecheck OK"

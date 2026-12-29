@@ -1,0 +1,62 @@
+name: Android Binding CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-binding:
+    name: Android JNI + Kotlin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Host JNI smoke test (JDK)
+        run: |
+          mkdir -p build-host/classes
+          g++ -std=c++17 -O2 -fPIC -shared \
+            -Icore/include \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            android/src/main/cpp/location_sdk_jni.cpp core/src/*.cpp \
+            -o build-host/liblocation_sdk_jni.so
+          javac -d build-host/classes android/src/test/java/com/locationsdk/NativeEngine.java
+          java -Djava.library.path="$PWD/build-host" -cp build-host/classes com.locationsdk.NativeEngine
+
+      - name: Kotlin wrapper compile check
+        run: |
+          command -v kotlinc >/dev/null || { echo "kotlinc not available on runner"; exit 1; }
+          mkdir -p build-kotlin
+          kotlinc android/src/main/java -d build-kotlin
+          test -f build-kotlin/com/locationsdk/LocationEngine.class
+
+      - name: NDK build and exported JNI symbols (arm64-v8a, x86_64)
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -1)"
+          fi
+          test -n "$NDK_DIR" && test -d "$NDK_DIR"
+          echo "Using NDK: $NDK_DIR"
+          API_LEVEL="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" | sed 's/^android-//' | sort -n | tail -1)"
+          echo "Using Android platform: android-${API_LEVEL}"
+          for ABI in arm64-v8a x86_64; do
+            cmake -S android/src/main/cpp -B "build-android-$ABI" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM="android-${API_LEVEL}" \
+              -DCMAKE_BUILD_TYPE=Release
+            cmake --build "build-android-$ABI" --parallel
+          done
+          NM="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name llvm-nm | head -1)"
+          for ABI in arm64-v8a x86_64; do
+            "$NM" -D --defined-only "build-android-$ABI/liblocation_sdk_jni.so" \
+              | grep -q 'Java_com_locationsdk_NativeEngine_nativeIngest'
+            "$NM" -D --defined-only "build-android-$ABI/liblocation_sdk_jni.so" \
+              | grep -q 'Java_com_locationsdk_NativeEngine_nativePollEvent'
+          done
+          echo "NDK artifacts verified"
