@@ -1,0 +1,4 @@
+module CLocationSDK {
+    header "include/CLocationSDK.h"
+    export *
+}
