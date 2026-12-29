@@ -45,13 +45,14 @@
   偏差约 1~2 s（由停留与 GPS 采样间隔决定，无抖动重复事件）。
 - 结果由 CI 上传为 `replay-report` artifact（`replay_report.json` + `dataset.jsonl`）。
 
-## 2b. H5/WASM 整条轨迹回归（GitHub Actions `h5.yml`）
+## 2b. H5/WASM、Android JNI、iOS Swift 整条轨迹回归
 
-`h5/test/trajectory.cjs` 在 Node 中加载 Emscripten 构建的 WASM 引擎，回放与
-Python 参考实现相同的 60 s 合成轨迹（`--seed 42`，圆围栏 `(0,0,r=20)`，进出门限 2 m），
-并直接对真值计算 RMSE/CEP 与围栏事件：
+`h5/test/trajectory.cjs`、`android/src/test/java/com/locationsdk/TrajectoryRegression.java`
+和 `ios/test/TrajectoryRegression.swift` 在 CI 中回放与 Python 参考实现相同的 60 s
+合成轨迹（`--seed 42`，圆围栏 `(0,0,r=20)`，进出门限 2 m），并直接对真值计算
+RMSE/CEP 与围栏事件。三端共同使用以下实测值与回归门禁：
 
-| 指标 | H5/WASM 实测 | 回归门禁 |
+| 指标 | 实测（三端一致） | 回归门禁 |
 |---|---:|---:|
 | 被接受测量数 | 77 / 87 | ≥ 75（拒绝：精度 6、速度 1、Hampel ≤ 5） |
 | 2D RMSE | 4.289 m | ≤ 5.0 m |
@@ -62,10 +63,16 @@ Python 参考实现相同的 60 s 合成轨迹（`--seed 42`，圆围栏 `(0,0,r
 | 相对原始 GNSS RMSE 改善 | 78.5% | ≥ 70% |
 | 围栏事件 | `entered` 23.0 s、`exited` 32.1 s | 与参考事件 22.0 s / 32.1 s 偏差 ≤ 1.5 s |
 
+验证方式与产物：
+
+- H5：`h5.yml` 中 Emscripten 构建 WASM 后由 Node 回放，artifact `h5-trajectory-report`
+- Android：`android.yml` 中宿主机 JDK 编译 JNI 并由 `TrajectoryRegression` 回放，artifact `android-trajectory-report`
+- iOS：`ios.yml` 中 Swift 包装 + macOS 宿主机核心静态库编译为可执行文件回放，artifact `ios-trajectory-report`
+- 三端报告数值完全一致（RMSE 4.289246 m、CEP50 3.674041 m、CEP95 7.601308 m、最大误差 9.797581 m、事件 23.0 s / 32.1 s）
+
 备注：C++ 引擎默认开启自适应过程噪声（Python 回放脚本使用固定 PSD），因此 RMSE 与
 事件时刻略有差异；测试所用门禁已经过实测确认。H5 测试还推动了核心修复：Hampel
 速度门限对不足 0.5 s 的异步多源样本（如 GNSS 后 0.1 s 到达的 WiFi）不再误判。
-report 由 CI 上传为 `h5-trajectory-report` artifact（`h5_trajectory_report.json`）。
 
 ## 3. 复现命令
 

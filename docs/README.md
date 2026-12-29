@@ -23,8 +23,8 @@ CI 共 4 条工作流：
 - `ci.yml`：`core`（Release 编译 + 61 个单测 + benchmark + 纯 C API 消费者）、
   `core-sanitizers`（ASan + UBSan 下重跑单测）、`python`（纯 Python 参考实现单测 +
   合成数据生成 + 离线回放）
-- `android.yml`：JDK 宿主侧 JNI 冒烟测试、`kotlinc` 编译检查、NDK 构建
-  arm64-v8a/x86_64 并校验导出的 JNI 符号
+- `android.yml`：JDK 宿主侧 JNI 冒烟测试 + 整条轨迹 RMSE/CEP/围栏事件回归、
+  `kotlinc` 编译检查、NDK 构建 arm64-v8a/x86_64 并校验导出的 JNI 符号
 - `ios.yml`：CMake/Xcode 构建 iOS arm64 核心静态库，`swiftc -typecheck` 校验
-  Swift 包装与 `CLocationSDK` modulemap
-- `h5.yml`：Emscripten/embind 构建 WASM，并用 Node 运行端到端冒烟测试
+  Swift 包装与 `CLocationSDK` modulemap，并在 macOS 宿主上运行 Swift 整条轨迹回归
+- `h5.yml`：Emscripten/embind 构建 WASM，Node 冒烟测试 + 整条轨迹 RMSE/CEP/事件回归

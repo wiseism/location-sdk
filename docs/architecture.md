@@ -68,9 +68,9 @@ location-sdk/
 
 | 目录 | 绑定方式 | 状态 |
 |---|---|---|
-| `android/` | JNI（`location_sdk_jni.cpp`）+ Kotlin `LocationEngine` | CI：宿主 JNI 冒烟、Kotlin 编译、NDK arm64-v8a/x86_64 构建与符号校验 |
-| `ios/` | C header modulemap + Swift `LocationEngine` | CI：iOS arm64 核心静态库构建 + Swift 类型检查 |
-| `h5/` | Emscripten embind + TypeScript 加载器 | CI：WASM 构建 + Node 冒烟测试 |
+| `android/` | JNI（`location_sdk_jni.cpp`）+ Kotlin `LocationEngine` | CI：宿主 JNI 冒烟 + 整条轨迹回归、Kotlin 编译、NDK arm64-v8a/x86_64 构建与符号校验 |
+| `ios/` | C header modulemap + Swift `LocationEngine` | CI：iOS arm64 核心静态库构建 + Swift 类型检查 + macOS 宿主整条轨迹回归 |
+| `h5/` | Emscripten embind + TypeScript 加载器 | CI：WASM 构建 + Node 冒烟 + 整条轨迹回归 |
 | `python/` | 纯 Python 参考实现（非 ctypes 绑定） | CI：单测 + 离线回放 |
 | `matlab/` | 三个算法原型函数 | 交叉验证用 |
 
