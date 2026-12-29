@@ -74,6 +74,7 @@ class LocationEngine {
   bool add_geofence(const std::string& id, const Geofence& fence, const GeofenceConfig& config = GeofenceConfig{});
   bool remove_geofence(const std::string& id);
   std::size_t geofence_count() const noexcept { return geofences_.size(); }
+  bool has_geofence(const std::string& id) const noexcept;
   GeofenceState geofence_state(const std::string& id) const;
 
   /// Ingest one position measurement. Optionally collects geofence events.

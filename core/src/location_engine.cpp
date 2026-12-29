@@ -63,6 +63,13 @@ bool LocationEngine::remove_geofence(const std::string& id) {
   return false;
 }
 
+bool LocationEngine::has_geofence(const std::string& id) const noexcept {
+  for (const auto& entry : geofences_) {
+    if (entry.id == id) return true;
+  }
+  return false;
+}
+
 GeofenceState LocationEngine::geofence_state(const std::string& id) const {
   for (const auto& entry : geofences_) {
     if (entry.id == id) return entry.monitor.state();

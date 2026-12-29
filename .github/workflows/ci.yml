@@ -14,7 +14,7 @@ jobs:
     name: Core (C++17) build, tests, benchmark
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -31,7 +31,7 @@ jobs:
           ./build/tools/cpp/location_benchmark | tee benchmark_results/benchmark.json
 
       - name: Upload benchmark result
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-result
           path: benchmark_results/benchmark.json
@@ -41,7 +41,7 @@ jobs:
     name: Core ASan + UBSan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configure with sanitizers
         run: cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DLOCATION_SDK_ENABLE_SANITIZERS=ON -DLOCATION_SDK_BUILD_BENCHMARKS=OFF
@@ -56,9 +56,9 @@ jobs:
     name: Python reference implementation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 

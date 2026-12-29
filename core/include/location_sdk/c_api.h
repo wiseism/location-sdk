@@ -1,0 +1,128 @@
+#ifndef LOCATION_SDK_C_API_H
+#define LOCATION_SDK_C_API_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// Opaque engine handle.
+typedef struct ls_engine ls_engine;
+
+typedef struct ls_geo_point {
+  double latitude_deg;
+  double longitude_deg;
+  double altitude_m;
+} ls_geo_point;
+
+typedef struct ls_vec2 {
+  double x;  ///< East, meters
+  double y;  ///< North, meters
+} ls_vec2;
+
+/// Source enum values (mirrors location_sdk::PositionSource).
+enum ls_position_source {
+  LS_SOURCE_UNKNOWN = 0,
+  LS_SOURCE_GNSS = 1,
+  LS_SOURCE_WIFI = 2,
+  LS_SOURCE_CELL = 3,
+  LS_SOURCE_BLUETOOTH = 4,
+  LS_SOURCE_PDR = 5,
+  LS_SOURCE_FUSED = 6
+};
+
+/// Outlier reason enum values (mirrors location_sdk::OutlierReason).
+enum ls_outlier_reason {
+  LS_OUTLIER_NONE = 0,
+  LS_OUTLIER_NON_FINITE = 1,
+  LS_OUTLIER_INVALID_ACCURACY = 2,
+  LS_OUTLIER_IMPLIED_SPEED = 3,
+  LS_OUTLIER_JUMP = 4,
+  LS_OUTLIER_HAMPEL = 5
+};
+
+typedef struct ls_engine_config {
+  int enable_pdr;              ///< 0/1
+  double fusion_window_s;      ///< <= 0 uses default 0.75
+  double gnss_gap_pdr_after_s; ///< <= 0 uses default 3.0
+} ls_engine_config;
+
+typedef struct ls_estimate {
+  int valid;
+  double timestamp_s;
+  ls_geo_point geo;
+  double east_m;
+  double north_m;
+  double velocity_east_mps;
+  double velocity_north_mps;
+  double accuracy_m;
+  double nis;
+  int measurement_accepted;
+  int outlier_rejected;
+  int outlier_reason;
+  int kalman_gated;
+  int pdr_only;
+  int source;
+} ls_estimate;
+
+typedef struct ls_geofence_event {
+  char geofence_id[64];
+  int type;  ///< 0 none, 1 entered, 2 exited (ls_geofence_event_type)
+  int64_t timestamp_ms;
+  double east_m;
+  double north_m;
+  double signed_distance_m;
+  double inside_probability;
+  int64_t inside_duration_ms;
+} ls_geofence_event;
+
+enum ls_geofence_event_type {
+  LS_GEOFENCE_EVENT_NONE = 0,
+  LS_GEOFENCE_EVENT_ENTERED = 1,
+  LS_GEOFENCE_EVENT_EXITED = 2
+};
+
+enum ls_geofence_state {
+  LS_GEOFENCE_STATE_UNKNOWN = 0,
+  LS_GEOFENCE_STATE_OUTSIDE = 1,
+  LS_GEOFENCE_STATE_INSIDE = 2,
+  LS_GEOFENCE_STATE_NOT_FOUND = -1
+};
+
+/// Returns library version string, e.g. "0.1.0".
+const char* ls_version(void);
+
+ls_engine* ls_engine_create(const ls_geo_point* origin);
+ls_engine* ls_engine_create_with_config(const ls_geo_point* origin, const ls_engine_config* config);
+void ls_engine_destroy(ls_engine* engine);
+void ls_engine_reset(ls_engine* engine);
+
+/// Returns 1 on success, 0 on invalid input.
+int ls_engine_add_circle_geofence(ls_engine* engine, const char* id, ls_vec2 center_m, double radius_m,
+                                  int64_t min_dwell_ms, int64_t exit_grace_ms, double enter_margin_m,
+                                  double exit_margin_m);
+int ls_engine_add_polygon_geofence(ls_engine* engine, const char* id, const ls_vec2* vertices_m,
+                                   int vertex_count, int64_t min_dwell_ms, int64_t exit_grace_ms,
+                                   double enter_margin_m, double exit_margin_m);
+int ls_engine_remove_geofence(ls_engine* engine, const char* id);
+int ls_engine_geofence_state(const ls_engine* engine, const char* id);
+
+/// Ingest a position measurement. Writes estimate when `out` is non-null.
+/// Returns 1 when the call completed (even if the sample was rejected as an
+/// outlier; inspect `out->outlier_rejected`), 0 on invalid arguments.
+int ls_engine_ingest(ls_engine* engine, double timestamp_s, double latitude_deg, double longitude_deg,
+                     double altitude_m, double horizontal_accuracy_m, int source, double trust,
+                     ls_estimate* out);
+int ls_engine_ingest_nmea(ls_engine* engine, const char* nmea_line, double timestamp_s, ls_estimate* out);
+int ls_engine_ingest_imu(ls_engine* engine, double timestamp_s, double ax, double ay, double az, double gx,
+                         double gy, double gz, ls_estimate* out);
+
+/// Drain queued geofence events. Returns number of events written (0..max_events).
+int ls_engine_poll_geofence_events(ls_engine* engine, ls_geofence_event* out_events, int max_events);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // LOCATION_SDK_C_API_H
