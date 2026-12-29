@@ -68,14 +68,15 @@ location-sdk/
 
 | 目录 | 绑定方式 | 状态 |
 |---|---|---|
-| `android/` | JNI（`location_sdk_jni.cpp`）+ Kotlin `LocationEngine` | 源码就绪，需在宿主 Android/NDK 工程编译 |
-| `ios/` | C header modulemap + Swift `LocationEngine` | 源码就绪，需在宿主 Xcode 工程编译 |
-| `h5/` | Emscripten embind + TypeScript 加载器 | 源码就绪，需 `emcmake` 构建 WASM |
-| `python/` | 纯 Python 参考实现（非 ctypes 绑定） | CI 单测 + 回放通过 |
+| `android/` | JNI（`location_sdk_jni.cpp`）+ Kotlin `LocationEngine` | CI：宿主 JNI 冒烟、Kotlin 编译、NDK arm64-v8a/x86_64 构建与符号校验 |
+| `ios/` | C header modulemap + Swift `LocationEngine` | CI：iOS arm64 核心静态库构建 + Swift 类型检查 |
+| `h5/` | Emscripten embind + TypeScript 加载器 | CI：WASM 构建 + Node 冒烟测试 |
+| `python/` | 纯 Python 参考实现（非 ctypes 绑定） | CI：单测 + 离线回放 |
 | `matlab/` | 三个算法原型函数 | 交叉验证用 |
 
-绑定层不重复实现算法，全部调用 `c_api.h`。它们不在 CI 的编译 job 内（缺 Android NDK /
-Xcode / Emscripten 工具链），但结构随 `core/` C API 一起演进。
+绑定层不重复实现算法，全部调用 `c_api.h`。Android、iOS、H5 分别由
+`.github/workflows/android.yml`、`ios.yml`、`h5.yml` 独立验证；
+Kotlin/Swift 端到端 UI 测试与 TypeScript 类型检查仍由宿主工程负责。
 
 ## 线程模型与边界
 

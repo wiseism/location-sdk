@@ -18,6 +18,13 @@ gh run view <run-id> -R wiseism/location-sdk --log-failed
 gh run download <run-id> -R wiseism/location-sdk -D artifacts
 ```
 
-CI 三个 job：`core`（Release 编译 + 61 个单测 + benchmark + 纯 C API 消费者）、
-`core-sanitizers`（ASan + UBSan 下重跑单测）、`python`（纯 Python 参考实现单测 +
-合成数据生成 + 离线回放）。
+CI 共 4 条工作流：
+
+- `ci.yml`：`core`（Release 编译 + 61 个单测 + benchmark + 纯 C API 消费者）、
+  `core-sanitizers`（ASan + UBSan 下重跑单测）、`python`（纯 Python 参考实现单测 +
+  合成数据生成 + 离线回放）
+- `android.yml`：JDK 宿主侧 JNI 冒烟测试、`kotlinc` 编译检查、NDK 构建
+  arm64-v8a/x86_64 并校验导出的 JNI 符号
+- `ios.yml`：CMake/Xcode 构建 iOS arm64 核心静态库，`swiftc -typecheck` 校验
+  Swift 包装与 `CLocationSDK` modulemap
+- `h5.yml`：Emscripten/embind 构建 WASM，并用 Node 运行端到端冒烟测试
