@@ -6,7 +6,10 @@
 - 通过 JNI 调用共享 C++ core 的 `AttendanceService`（`core/src/attendance.cpp`）：
   办公地点 x 米范围内打卡成功，半径可配置。
 - 以纯文本追加记录到应用私有文件 `filesDir/attendance.log`，包含打卡时间、
-  用户编号、定位地理地址（`latitude,longitude`）以及结果、距离、半径、精度。
+  用户编号、定位地理地址（逆地理编码后的中文街道地址；解析失败时回退为
+  `latitude,longitude` 坐标文本）以及结果、距离、半径、精度。
+- 打卡前异步逆地理编码：系统 `Geocoder` 优先，失败后尝试 OpenStreetMap Nominatim
+  与 BigDataCloud，最长等待 4 秒；界面显示“定位地址/坐标”，记录卡片区分“地址/坐标”。
 - 勾选“以本次定位作为办公地点”可直接验证范围内成功；取消勾选或修改半径/坐标
   可验证范围外失败。
 

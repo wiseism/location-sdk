@@ -45,6 +45,16 @@ std::string format_address(const GeoPoint& point) {
   return out.str();
 }
 
+std::string normalize_address_text(const std::string& text, const GeoPoint& point) {
+  std::string clean = sanitize_field(text);
+  const std::size_t first = clean.find_first_not_of(' ');
+  if (first == std::string::npos) {
+    return format_address(point);
+  }
+  const std::size_t last = clean.find_last_not_of(' ');
+  return clean.substr(first, last - first + 1);
+}
+
 }  // namespace
 
 std::string format_utc_iso8601(double timestamp_s) {
@@ -114,7 +124,7 @@ AttendanceResult AttendanceService::check_in(const AttendancePunch& punch) const
   result.office_name = config_.office_name;
   result.timestamp =
       punch.timestamp_text.empty() ? format_utc_iso8601(punch.timestamp_s) : punch.timestamp_text;
-  result.address = format_address(punch.position);
+  result.address = normalize_address_text(punch.address_text, punch.position);
 
   const auto finalize = [&result]() {
     result.plain_text = format_attendance_record(result);

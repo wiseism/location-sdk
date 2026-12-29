@@ -22,5 +22,6 @@ final class AttendanceNative {
             String timestampText,
             double accuracyM,
             int source,
-            double trust);
+            double trust,
+            String addressText);
 }

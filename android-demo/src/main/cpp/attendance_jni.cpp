@@ -28,7 +28,8 @@ extern "C" {
 JNIEXPORT jstring JNICALL Java_com_locationsdk_demo_AttendanceNative_nativeCheckIn(
     JNIEnv* env, jclass, jdouble office_lat, jdouble office_lon, jdouble office_alt,
     jdouble radius_m, jstring office_name, jstring user_id, jdouble lat, jdouble lon, jdouble alt,
-    jdouble timestamp_s, jstring timestamp_text, jdouble accuracy_m, jint source, jdouble trust) {
+    jdouble timestamp_s, jstring timestamp_text, jdouble accuracy_m, jint source, jdouble trust,
+    jstring address_text) {
   location_sdk::AttendanceConfig config;
   config.office.latitude_deg = office_lat;
   config.office.longitude_deg = office_lon;
@@ -46,6 +47,7 @@ JNIEXPORT jstring JNICALL Java_com_locationsdk_demo_AttendanceNative_nativeCheck
   punch.horizontal_accuracy_m = accuracy_m;
   punch.source = to_source(source);
   punch.trust = trust;
+  punch.address_text = jstring_to_string(env, address_text);
 
   const location_sdk::AttendanceService service(config);
   const location_sdk::AttendanceResult result = service.check_in(punch);

@@ -60,6 +60,23 @@ TEST_CASE(attendance_inside_radius_succeeds_and_records_plain_text) {
   CHECK(result.plain_text.find('\n') == std::string::npos);
 }
 
+TEST_CASE(attendance_uses_reverse_geocoded_address_text) {
+  const AttendanceConfig config = make_config(50.0);
+  const AttendanceService service(config);
+  AttendancePunch punch = make_punch(config, 10.0);
+  punch.address_text = " 安徽省合肥市蜀山区某路1号\tA\nB ";
+  const AttendanceResult result = service.check_in(punch);
+  CHECK(result.success);
+  CHECK_EQ(result.address, std::string("安徽省合肥市蜀山区某路1号 A B"));
+  CHECK(contains(result.plain_text, "address=安徽省合肥市蜀山区某路1号 A B"));
+  CHECK(result.plain_text.find('\n') == std::string::npos);
+
+  punch.address_text = " \t\n ";
+  const AttendanceResult fallback = service.check_in(punch);
+  CHECK(fallback.address.find("31.82") != std::string::npos);
+  CHECK(fallback.address.find(',') != std::string::npos);
+}
+
 TEST_CASE(attendance_outside_radius_is_rejected) {
   const AttendanceConfig config = make_config(50.0);
   const AttendanceService service(config);

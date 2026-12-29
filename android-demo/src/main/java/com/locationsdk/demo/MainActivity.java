@@ -51,14 +51,20 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQUEST_LOCATION = 1001;
     private static final long LOCATION_TIMEOUT_MS = 20000L;
+    private static final long ADDRESS_TIMEOUT_MS = 4000L;
     private static final int MAX_VISIBLE_RECORDS = 5;
 
     private LocationManager locationManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LocationListener activeListener;
     private boolean locating;
+    private int punchSequence;
     private Location lastLocation;
+    private String lastAddressText;
+    private boolean lastAddressResolved;
 
+    private FrameLayout rootView;
+    private View statusBarScrim;
     private ScrollView scrollView;
     private LinearLayout headerView;
     private TextView headerSubtitle;
@@ -75,6 +81,7 @@ public class MainActivity extends Activity {
     private TextView distanceValue;
     private TextView distanceBadge;
     private DistanceBarView distanceBar;
+    private TextView currentAddressView;
     private TextView fillOfficeButton;
 
     private LinearLayout recordsContainer;
@@ -150,6 +157,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         locating = false;
+        ++punchSequence;
         stopLocationUpdates();
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -208,10 +216,21 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        rootView = new FrameLayout(this);
+        rootView.setBackgroundColor(UiKit.COLOR_BG);
+
         scrollView = new ScrollView(this);
         scrollView.setBackgroundColor(UiKit.COLOR_BG);
         scrollView.setFillViewport(true);
         scrollView.setClipChildren(false);
+        rootView.addView(scrollView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        statusBarScrim = new View(this);
+        statusBarScrim.setBackgroundColor(0xFF0B5FFF);
+        statusBarScrim.setVisibility(View.GONE);
+        rootView.addView(statusBarScrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.TOP));
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -228,13 +247,22 @@ public class MainActivity extends Activity {
         headerView.setPadding(dp(20), dp(12), dp(20), dp(56));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            scrollView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            rootView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
                 @Override
                 public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                     int top = insets.getSystemWindowInsetTop();
                     int bottom = insets.getSystemWindowInsetBottom();
                     headerView.setPadding(dp(20), dp(12) + top, dp(20), dp(56));
                     scrollView.setPadding(0, 0, 0, bottom);
+                    FrameLayout.LayoutParams scrimLp =
+                            (FrameLayout.LayoutParams) statusBarScrim.getLayoutParams();
+                    if (top > 0) {
+                        scrimLp.height = top;
+                        statusBarScrim.setLayoutParams(scrimLp);
+                        statusBarScrim.setVisibility(View.VISIBLE);
+                    } else {
+                        statusBarScrim.setVisibility(View.GONE);
+                    }
                     return insets;
                 }
             });
@@ -399,6 +427,13 @@ public class MainActivity extends Activity {
         barLp.topMargin = dp(8);
         officeCard.addView(distanceBar, barLp);
 
+        currentAddressView = makeText("定位地址：等待定位", 11,
+                UiKit.COLOR_TEXT_SECONDARY, false);
+        currentAddressView.setPadding(0, dp(7), 0, 0);
+        currentAddressView.setMaxLines(2);
+        currentAddressView.setEllipsize(TextUtils.TruncateAt.END);
+        officeCard.addView(currentAddressView);
+
         LinearLayout officeActionRow = new LinearLayout(this);
         officeActionRow.setOrientation(LinearLayout.HORIZONTAL);
         officeActionRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -531,7 +566,7 @@ public class MainActivity extends Activity {
         footer.setPadding(0, dp(18), 0, 0);
         sheet.addView(footer);
 
-        setContentView(scrollView);
+        setContentView(rootView);
     }
 
     private EditText addSettingRow(LinearLayout parent, String label, String value, boolean numeric) {
@@ -613,6 +648,17 @@ public class MainActivity extends Activity {
         Double lonObj = parseDouble(officeLonField);
         Double radiusObj = parseDouble(radiusField);
         officeNameLabel.setText(name);
+        if (currentAddressView != null) {
+            if (lastLocation == null) {
+                currentAddressView.setText("定位地址：等待定位");
+            } else if (lastAddressText == null) {
+                currentAddressView.setText("定位地址：正在解析地址…");
+            } else if (lastAddressResolved) {
+                currentAddressView.setText("定位地址：" + lastAddressText);
+            } else {
+                currentAddressView.setText("定位地址：坐标 " + lastAddressText + "（未解析到街道地址）");
+            }
+        }
 
         if (latObj == null || lonObj == null || radiusObj == null || radiusObj <= 0.0) {
             officeAddressLabel.setText("请检查办公地点与范围设置");
@@ -855,8 +901,10 @@ public class MainActivity extends Activity {
         toast("已把上次定位设为办公地点");
     }
 
-    private void handleLocation(Location location, String sourceLabel) {
+    private void handleLocation(final Location location, String sourceLabel) {
         lastLocation = location;
+        lastAddressText = null;
+        lastAddressResolved = false;
         Double radiusObj = parseDouble(radiusField);
         if (radiusObj == null || radiusObj <= 0.0) {
             punchButton.setState(PunchButtonView.State.FAILED, "设置错误");
@@ -893,6 +941,54 @@ public class MainActivity extends Activity {
             officeAlt = 0.0;
         }
 
+        double altitude = location.hasAltitude() ? location.getAltitude() : 0.0;
+        String officeName = officeNameField.getText().toString().trim();
+
+        final int seq = ++punchSequence;
+        final double finalOfficeLat = officeLat;
+        final double finalOfficeLon = officeLon;
+        final double finalOfficeAlt = officeAlt;
+        final double finalRadius = radius;
+        final String finalUserId = userId;
+        final String finalOfficeName = officeName;
+
+        locating = true;
+        punchButton.setState(PunchButtonView.State.LOCATING, "解析地址…");
+        setPill("已获取定位，正在解析位置地址…");
+        updateHeaderInfo();
+        updateOfficeCard();
+
+        AddressResolver.resolve(getApplicationContext(), location.getLatitude(),
+                location.getLongitude(), new AddressResolver.Callback() {
+                    @Override
+                    public void onResult(String address, boolean resolved) {
+                        executePunch(seq, location, address, resolved, finalOfficeLat,
+                                finalOfficeLon, finalOfficeAlt, finalRadius, finalUserId,
+                                finalOfficeName);
+                    }
+                });
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                executePunch(seq, location, null, false, finalOfficeLat, finalOfficeLon,
+                        finalOfficeAlt, finalRadius, finalUserId, finalOfficeName);
+            }
+        }, ADDRESS_TIMEOUT_MS);
+    }
+
+    private void executePunch(int seq, Location location, String address, boolean resolved,
+            double officeLat, double officeLon, double officeAlt, double radius, String userId,
+            String officeName) {
+        if (seq != punchSequence) {
+            return;
+        }
+        ++punchSequence;
+        locating = false;
+        lastAddressResolved = resolved && !TextUtils.isEmpty(address);
+        lastAddressText = lastAddressResolved ? address
+                : String.format(Locale.US, "%.6f,%.6f",
+                        location.getLatitude(), location.getLongitude());
+
         double accuracy = location.hasAccuracy() ? (double) location.getAccuracy() : 50.0;
         long timeMs = location.getTime() > 0L ? location.getTime() : System.currentTimeMillis();
         double timestampS = timeMs / 1000.0;
@@ -906,14 +1002,14 @@ public class MainActivity extends Activity {
             source = 2;
         }
         double altitude = location.hasAltitude() ? location.getAltitude() : 0.0;
-        String officeName = officeNameField.getText().toString().trim();
 
         String record;
         try {
             record = AttendanceNative.nativeCheckIn(
                     officeLat, officeLon, officeAlt, radius, officeName, userId,
                     location.getLatitude(), location.getLongitude(), altitude,
-                    timestampS, timestampText, accuracy, source, 1.0);
+                    timestampS, timestampText, accuracy, source, 1.0,
+                    lastAddressResolved ? lastAddressText : "");
         } catch (Throwable t) {
             punchButton.setState(PunchButtonView.State.FAILED, "调用失败");
             setPill("调用定位 SDK 失败");
@@ -1114,8 +1210,9 @@ public class MainActivity extends Activity {
         userView.setPadding(0, dp(3), 0, 0);
         middle.addView(userView);
 
-        TextView addressView = makeText("地址 " + address, 10,
-                UiKit.COLOR_TEXT_SECONDARY, false);
+        TextView addressView = makeText(
+                (AddressResolver.looksLikeCoordinates(address) ? "坐标 " : "地址 ") + address,
+                10, UiKit.COLOR_TEXT_SECONDARY, false);
         addressView.setSingleLine(true);
         addressView.setEllipsize(TextUtils.TruncateAt.END);
         addressView.setPadding(0, dp(2), 0, 0);

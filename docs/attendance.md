@@ -50,10 +50,16 @@
 time=<time>\tuser_id=<id>\taddress=<latitude,longitude>\tresult=<status>\tdistance_m=<...>\tradius_m=<...>\toffice=<name>\taccuracy_m=<...>
 ```
 
-说明：离线 SDK 不依赖网络逆地理编码，“定位地理地址”记录为 WGS-84 坐标文本
-`latitude,longitude`（6 位小数）；如需街道地址可由调用方接入逆地理编码后替换
-`address` 字段。字段中的制表符/换行会被替换为空格，保证一行一条记录。
+说明：离线 C++ SDK 不依赖网络逆地理编码，默认“定位地理地址”记录为 WGS-84 坐标文本
+`latitude,longitude`（6 位小数）；调用方可通过 `AttendancePunch::address_text` 传入
+逆地理编码得到的街道地址，此时 `result.address` 与纯文本记录中的 `address=` 字段使用
+该街道地址，制表符/换行会被替换为空格并裁剪首尾空白，保证一行一条记录。
 `append_attendance_record` 以追加模式写入文件（不存在时创建），并在末尾补换行。
+
+Android 考勤 demo 会在打卡前异步解析地址（先系统 `Geocoder`，失败后回退到
+OpenStreetMap Nominatim / BigDataCloud），解析成功则把中文街道地址传给 JNI 写入
+`address=`，解析失败或超时才回退为坐标文本；界面同时显示当前定位地址和每条打卡
+记录的地址/坐标。该解析需要 `INTERNET` 权限。
 
 CI 实际产物示例（`attendance-record` artifact）：
 
@@ -79,9 +85,9 @@ time=2026-12-29T10:16:00+08:00	user_id=U1002	address=31.820600,117.228200	result
 
 ## 测试与 GitHub Actions
 
-- `core/tests/test_attendance.cpp` 新增 7 个单测：范围内成功与纯文本字段、范围外拒绝、
+- `core/tests/test_attendance.cpp` 新增 8 个单测：范围内成功与纯文本字段、范围外拒绝、
   半径配置项控制边界、异常精度测量拒绝、非法配置/请求、纯文本日志追加与追加失败、
-  UTC 时间格式化。C++ 单测总数 72。
+  UTC 时间格式化、逆地理地址文本覆盖与空白回退。C++ 单测总数 73。
 - `.github/workflows/ci.yml` 的 `core` job 新增 “Attendance check-in CLI smoke test”：
   在 runner 上编译 `attendance_cli`，执行范围内成功与范围外失败两次打卡，校验
   `result=SUCCESS` / `result=OUTSIDE`、日志 2 行，并上传 `attendance-record`

@@ -29,6 +29,7 @@ struct AttendancePunch {
   double horizontal_accuracy_m = 10.0;
   PositionSource source = PositionSource::kGnss;
   double trust = 1.0;
+  std::string address_text;  ///< Optional reverse-geocoded address; coordinate text used when blank.
 };
 
 struct AttendanceResult {
@@ -37,7 +38,7 @@ struct AttendanceResult {
   std::string reason;     ///< Machine-readable detail (e.g. within_radius, invalid_accuracy).
   std::string user_id;
   std::string timestamp;  ///< Punch time text.
-  std::string address;    ///< Geographic address text: "latitude,longitude".
+  std::string address;    ///< Geographic address text: reverse-geocoded text or "latitude,longitude".
   std::string office_name;
   double distance_m = 0.0;  ///< Horizontal ENU distance to office center.
   double radius_m = 0.0;
