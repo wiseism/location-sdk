@@ -21,13 +21,15 @@ const SOURCE_CODES = {
 // (origin Hefei, speed 3 m/s, GNSS sigma 5 m, 3% gross outliers 150 m,
 // WiFi sigma 12 m, Cell sigma 120 m rejected by the 100 m accuracy gate).
 const LIMITS = {
-  rmse2d: 6.0,
-  meanError: 5.0,
-  cep50: 5.0,
-  cep95: 10.0,
-  maxError: 13.0,
-  minImprovementRmsePercent: 60.0,
+  rmse2d: 5.0,
+  meanError: 4.2,
+  cep50: 4.2,
+  cep95: 8.5,
+  maxError: 11.0,
+  minImprovementRmsePercent: 70.0,
   maxEventTimeErrorS: 1.5,
+  minAccepted: 75,
+  maxHampelRejected: 5,
 };
 
 function percentile(values, p) {
@@ -227,7 +229,14 @@ async function main() {
 
   check(filtered.count === measurements.length - Object.values(rejectedByReason).reduce((a, b) => a + b, 0),
     `accepted count mismatch: ${filtered.count}`);
-  check(filtered.count >= 78, `too few accepted estimates: ${filtered.count}/${measurements.length}`);
+  check(filtered.count >= LIMITS.minAccepted,
+    `too few accepted estimates: ${filtered.count}/${measurements.length} (min ${LIMITS.minAccepted})`);
+  check((rejectedByReason['2'] || 0) === 6,
+    `expected 6 invalid_accuracy rejections, got ${rejectedByReason['2'] || 0}`);
+  check((rejectedByReason['3'] || 0) === 1,
+    `expected 1 implied_speed rejection, got ${rejectedByReason['3'] || 0}`);
+  check((rejectedByReason['5'] || 0) <= LIMITS.maxHampelRejected,
+    `too many Hampel rejections: ${rejectedByReason['5'] || 0} (max ${LIMITS.maxHampelRejected})`);
   check(filtered.rmse2d <= LIMITS.rmse2d, `RMSE ${filtered.rmse2d.toFixed(3)} m > ${LIMITS.rmse2d} m`);
   check(filtered.meanError <= LIMITS.meanError, `mean error ${filtered.meanError.toFixed(3)} m > ${LIMITS.meanError} m`);
   check(filtered.cep50 <= LIMITS.cep50, `CEP50 ${filtered.cep50.toFixed(3)} m > ${LIMITS.cep50} m`);
