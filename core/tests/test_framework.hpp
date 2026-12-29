@@ -56,7 +56,6 @@ inline void check_near(double a, double b, double tol, const char* expr_a, const
   }
 }
 
-template <typename A, typename B>
 inline void check_rel_near(double a, double b, double rel_tol, const char* expr_a,
                            const char* expr_b, const char* file, int line) {
   const double scale = std::fmax(std::fabs(a), std::fabs(b));
