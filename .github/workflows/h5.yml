@@ -26,3 +26,17 @@ jobs:
 
       - name: Node smoke test
         run: node h5/test/smoke.cjs "$PWD/build-h5/location_sdk.js"
+
+      - name: Generate synthetic trajectory dataset
+        run: python3 tools/generate_dataset.py --out benchmark_results/dataset.jsonl --duration 60 --seed 42
+
+      - name: Replay trajectory through WASM (RMSE / CEP / geofence event regression)
+        run: node h5/test/trajectory.cjs "$PWD/build-h5/location_sdk.js" benchmark_results/dataset.jsonl benchmark_results/h5_trajectory_report.json
+
+      - name: Upload H5 trajectory report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: h5-trajectory-report
+          path: benchmark_results/h5_trajectory_report.json
+          if-no-files-found: warn
