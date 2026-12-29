@@ -40,3 +40,44 @@ jobs:
           name: h5-trajectory-report
           path: benchmark_results/h5_trajectory_report.json
           if-no-files-found: warn
+
+      - name: Browser trajectory regression (PC Web + mobile Web)
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/http.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS http://127.0.0.1:8765/h5/test/browser.html >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          BROWSER=""
+          for candidate in "${CHROME_BIN:-}" google-chrome google-chrome-stable chromium chromium-browser; do
+            if [ -n "$candidate" ] && command -v "$candidate" >/dev/null 2>&1; then
+              BROWSER="$(command -v "$candidate")"
+              break
+            fi
+          done
+          test -n "$BROWSER"
+          echo "Using browser: $BROWSER"
+          FLAGS="--headless=new --no-sandbox --disable-setuid-sandbox --disable-gpu --disable-dev-shm-usage --hide-scrollbars --virtual-time-budget=20000"
+          "$BROWSER" $FLAGS --window-size=1440,900 \
+            --dump-dom "http://127.0.0.1:8765/h5/test/browser.html?module=/build-h5/location_sdk.js&dataset=/benchmark_results/dataset.jsonl" \
+            > benchmark_results/pc_web_dom.html
+          "$BROWSER" $FLAGS --window-size=390,844 --force-device-scale-factor=3 --touch-events=enabled \
+            --user-agent="Mozilla/5.0 (iPhone; CPU iPhone OS) AppleWebKit Mobile Safari" \
+            --dump-dom "http://127.0.0.1:8765/h5/test/browser.html?module=/build-h5/location_sdk.js&dataset=/benchmark_results/dataset.jsonl" \
+            > benchmark_results/mobile_web_dom.html
+          node h5/test/check_browser_report.cjs pc benchmark_results/pc_web_dom.html benchmark_results/pc_web_trajectory_report.json
+          node h5/test/check_browser_report.cjs mobile benchmark_results/mobile_web_dom.html benchmark_results/mobile_web_trajectory_report.json
+
+      - name: Upload browser trajectory reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-browser-trajectory-reports
+          path: |
+            benchmark_results/pc_web_trajectory_report.json
+            benchmark_results/mobile_web_trajectory_report.json
+            benchmark_results/pc_web_dom.html
+            benchmark_results/mobile_web_dom.html
+          if-no-files-found: warn
