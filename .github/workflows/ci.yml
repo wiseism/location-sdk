@@ -30,6 +30,9 @@ jobs:
           mkdir -p benchmark_results
           ./build/tools/cpp/location_benchmark | tee benchmark_results/benchmark.json
 
+      - name: Verify pure-C consumer of the C API
+        run: ./build/tools/cpp/location_c_api_consumer
+
       - name: Upload benchmark result
         uses: actions/upload-artifact@v7
         with:
@@ -71,3 +74,20 @@ jobs:
           else
             echo "python tests not present yet, skipping"
           fi
+
+      - name: Offline replay smoke test
+        env:
+          PYTHONPATH: python
+        run: |
+          mkdir -p benchmark_results
+          python tools/generate_dataset.py --out benchmark_results/dataset.jsonl --duration 60 --seed 42
+          python tools/replay.py benchmark_results/dataset.jsonl --fence-circle 0,0,20 --out benchmark_results/replay_report.json
+
+      - name: Upload replay report
+        uses: actions/upload-artifact@v7
+        with:
+          name: replay-report
+          path: |
+            benchmark_results/replay_report.json
+            benchmark_results/dataset.jsonl
+          if-no-files-found: warn

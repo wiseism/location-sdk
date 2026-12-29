@@ -6,3 +6,12 @@ target_compile_features(location_benchmark PRIVATE cxx_std_17)
 if(NOT MSVC)
   target_compile_options(location_benchmark PRIVATE -Wall -Wextra -Wpedantic -O2)
 endif()
+
+add_executable(location_c_api_consumer
+  c_api_consumer.c
+)
+set_target_properties(location_c_api_consumer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON LINKER_LANGUAGE CXX)
+target_link_libraries(location_c_api_consumer PRIVATE location_sdk::location_sdk)
+if(NOT MSVC)
+  target_compile_options(location_c_api_consumer PRIVATE -Wall -Wextra -Wpedantic)
+endif()
