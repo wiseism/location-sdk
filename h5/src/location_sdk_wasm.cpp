@@ -1,6 +1,7 @@
 // Emscripten/embind wrapper around the stable C API.
 
 #include <emscripten/bind.h>
+#include <emscripten/val.h>
 
 #include <cstring>
 #include <string>
@@ -70,9 +71,16 @@ class Engine {
                                          exit_margin_m) == 1;
   }
 
-  bool addPolygonFence(const std::string& id, const std::vector<double>& xy, double min_dwell_ms,
+  bool addPolygonFence(const std::string& id, const emscripten::val& xy_val, double min_dwell_ms,
                        double exit_grace_ms, double enter_margin_m, double exit_margin_m) {
-    if (engine_ == nullptr || xy.size() < 6 || xy.size() % 2 != 0) return false;
+    if (engine_ == nullptr) return false;
+    std::vector<double> xy;
+    try {
+      xy = emscripten::convertJSArrayToNumberVector<double>(xy_val);
+    } catch (...) {
+      return false;
+    }
+    if (xy.size() < 6 || xy.size() % 2 != 0) return false;
     std::vector<ls_vec2> vertices;
     for (std::size_t i = 0; i < xy.size(); i += 2) vertices.push_back(ls_vec2{xy[i], xy[i + 1]});
     return ls_engine_add_polygon_geofence(engine_, id.c_str(), vertices.data(),
@@ -150,7 +158,6 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .field("insideProbability", &EventJs::inside_probability)
       .field("insideDurationMs", &EventJs::inside_duration_ms);
   register_vector<EventJs>("GeofenceEventList");
-  register_vector<double>("DoubleVector");
   class_<Engine>("Engine")
       .constructor<double, double, double>()
       .function("addCircleFence", &Engine::addCircleFence)
