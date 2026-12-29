@@ -47,8 +47,11 @@ class PipelineTests(unittest.TestCase):
         self.assertGreater(len(accepted), 40)
         self.assertTrue(any(e.rejected_reason in ("jump", "implied_speed") for e in estimates))
 
-        truth_by_t = {p.timestamp_s: (p.east_m, p.north_m) for p in track}
-        truth = [truth_by_t[e.timestamp_s] for e in accepted]
+        def truth_at(t: float):
+            # Track walks east at 3 m/s from -80 m, one sample per second.
+            return (-80.0 + 3.0 * t, 0.0)
+
+        truth = [truth_at(e.timestamp_s) for e in accepted]
         est = [(e.x, e.y) for e in accepted]
         stats = evaluate_positions(truth, est)
         self.assertLess(stats.rmse_2d, 5.0)
@@ -57,7 +60,7 @@ class PipelineTests(unittest.TestCase):
         # Raw GNSS RMSE should be worse than the filtered estimate.
         gnss = [m for m in measurements if m.source == "gnss"]
         raw_stats = evaluate_positions(
-            [truth_by_t[m.timestamp_s] for m in gnss], [(m.x, m.y) for m in gnss]
+            [truth_at(m.timestamp_s) for m in gnss], [(m.x, m.y) for m in gnss]
         )
         self.assertLess(stats.rmse_2d, raw_stats.rmse_2d)
 

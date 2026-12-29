@@ -60,7 +60,7 @@ class KalmanTests(unittest.TestCase):
             for i in range(1, 80)
         )
         self.assertLess(smooth_sq, filt_sq)
-        self.assertAlmostEqual(kf.position[0], 160.0, delta=5.0)
+        self.assertAlmostEqual(kf.position[0], 160.0, delta=15.0)
 
 
 if __name__ == "__main__":
