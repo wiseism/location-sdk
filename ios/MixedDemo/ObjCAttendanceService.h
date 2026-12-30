@@ -60,7 +60,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)implementationLanguage;
 - (instancetype)initWithConfig:(LXMObjCAttendanceConfig *)config NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
-- (nullable LXMObjCAttendanceResult *)checkIn:(LXMObjCAttendancePunch *)punch;
+- (nullable LXMObjCAttendanceResult *)checkIn:(LXMObjCAttendancePunch *)punch NS_SWIFT_NAME(checkIn(_:));
 @end
 
 NS_ASSUME_NONNULL_END
