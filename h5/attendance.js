@@ -594,10 +594,25 @@
     }
   }
 
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = function () { resolve(); };
+      script.onerror = function () { reject(new Error('failed to load script: ' + src)); };
+      document.head.appendChild(script);
+    });
+  }
+
   async function loadModule() {
     const moduleUrl = params.get('module') || '/build-h5/location_sdk.js';
-    const factoryModule = await import(/* webpackIgnore: true */ moduleUrl);
-    const factory = factoryModule.default || factoryModule;
+    if (typeof window.createLocationSdkModule !== 'function') {
+      await loadScript(moduleUrl);
+    }
+    const factory = window.createLocationSdkModule;
+    if (typeof factory !== 'function') {
+      throw new Error('createLocationSdkModule not exposed by ' + moduleUrl);
+    }
     return factory();
   }
 
