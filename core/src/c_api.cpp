@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "location_sdk/attendance.hpp"
 #include "location_sdk/location_engine.hpp"
 #include "location_sdk/version.hpp"
 
@@ -49,6 +50,17 @@ location_sdk::GeofenceConfig make_geofence_config(int64_t min_dwell_ms, int64_t 
   cfg.exit_margin_m = exit_margin_m;
   return cfg;
 }
+
+template <std::size_t N>
+void copy_cstr(char (&dst)[N], const std::string& src) {
+  std::memset(dst, 0, N);
+  if (N == 0) return;
+  const std::size_t copy_len = std::min<std::size_t>(src.size(), N - 1);
+  std::memcpy(dst, src.data(), copy_len);
+  dst[copy_len] = '\0';
+}
+
+std::string optional_cstr(const char* text) { return text == nullptr ? std::string() : std::string(text); }
 
 }  // namespace
 
@@ -193,6 +205,51 @@ int ls_engine_poll_geofence_events(ls_engine* engine, ls_geofence_event* out_eve
     ++written;
   }
   return written;
+}
+
+int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, double radius_m,
+                           const char* user_id, const ls_geo_point* position, double timestamp_s,
+                           const char* timestamp_text, double horizontal_accuracy_m, int source,
+                           double trust, const char* address_text, ls_attendance_result* out) {
+  if (office == nullptr || position == nullptr || user_id == nullptr || out == nullptr) return 0;
+  if (source < 0 || source > 6) return 0;
+  try {
+    location_sdk::AttendanceConfig config;
+    config.office = location_sdk::GeoPoint{office->latitude_deg, office->longitude_deg, office->altitude_m};
+    config.radius_m = radius_m;
+    config.office_name = optional_cstr(office_name);
+
+    location_sdk::AttendancePunch punch;
+    punch.user_id = optional_cstr(user_id);
+    punch.position = location_sdk::GeoPoint{position->latitude_deg, position->longitude_deg, position->altitude_m};
+    punch.timestamp_s = timestamp_s;
+    punch.timestamp_text = optional_cstr(timestamp_text);
+    punch.horizontal_accuracy_m = horizontal_accuracy_m;
+    punch.source = static_cast<location_sdk::PositionSource>(source);
+    punch.trust = trust;
+    punch.address_text = optional_cstr(address_text);
+
+    const location_sdk::AttendanceService service(config);
+    const location_sdk::AttendanceResult result = service.check_in(punch);
+    std::memset(out, 0, sizeof(*out));
+    out->success = result.success ? 1 : 0;
+    copy_cstr(out->status, result.status);
+    copy_cstr(out->reason, result.reason);
+    copy_cstr(out->user_id, result.user_id);
+    copy_cstr(out->timestamp, result.timestamp);
+    copy_cstr(out->address, result.address);
+    copy_cstr(out->office_name, result.office_name);
+    out->distance_m = result.distance_m;
+    out->radius_m = result.radius_m;
+    out->accuracy_m = result.accuracy_m;
+    out->latitude_deg = result.position.latitude_deg;
+    out->longitude_deg = result.position.longitude_deg;
+    out->altitude_m = result.position.altitude_m;
+    copy_cstr(out->plain_text, result.plain_text);
+    return 1;
+  } catch (...) {
+    return 0;
+  }
 }
 
 }  // extern "C"

@@ -61,6 +61,16 @@ OpenStreetMap Nominatim / BigDataCloud），解析成功则把中文街道地址
 `address=`，解析失败或超时才回退为坐标文本；界面同时显示当前定位地址和每条打卡
 记录的地址/坐标。该解析需要 `INTERNET` 权限。
 
+H5 考勤页 `h5/attendance.html` 使用同一套 WASM `AttendanceService`（embind
+`attendanceCheckIn`）与安卓同款布局/配色，浏览器 `navigator.geolocation` 定位，
+Nominatim → BigDataCloud 逆地理编码失败回退坐标，纯文本记录保存在 `localStorage`。
+
+iOS 通过 C API `ls_attendance_check_in` 暴露给 Swift `AttendanceService`，在
+`ios/AttendanceDemo/` 提供同布局的 SwiftUI 考勤页（`CoreLocation` + `CLGeocoder`），
+纯文本记录追加到 Documents/attendance.log；CI 在 macOS host 上运行
+`ios/test/AttendanceSmoke.swift` 校验范围内成功（街道地址）、范围外（坐标回退）
+与可配置半径 x，并用 iPhoneOS SDK 对 SwiftUI 页面做 typecheck。
+
 CI 实际产物示例（`attendance-record` artifact）：
 
 ```text
@@ -87,7 +97,8 @@ time=2026-12-29T10:16:00+08:00	user_id=U1002	address=31.820600,117.228200	result
 
 - `core/tests/test_attendance.cpp` 新增 8 个单测：范围内成功与纯文本字段、范围外拒绝、
   半径配置项控制边界、异常精度测量拒绝、非法配置/请求、纯文本日志追加与追加失败、
-  UTC 时间格式化、逆地理地址文本覆盖与空白回退。C++ 单测总数 73。
+  UTC 时间格式化、逆地理地址文本覆盖与空白回退，以及 `test_c_api.cpp` 的 C API
+  `ls_attendance_check_in` 范围内/范围外/空参数用例。C++ 单测总数 74。
 - `.github/workflows/ci.yml` 的 `core` job 新增 “Attendance check-in CLI smoke test”：
   在 runner 上编译 `attendance_cli`，执行范围内成功与范围外失败两次打卡，校验
   `result=SUCCESS` / `result=OUTSIDE`、日志 2 行，并上传 `attendance-record`

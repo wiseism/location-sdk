@@ -93,3 +93,30 @@ TEST_CASE(c_api_polygon_nmea_and_imu) {
   CHECK_EQ(ls_engine_ingest_imu(engine, 1.0, 0.0, 0.0, 9.80665, 0.0, 0.0, 0.0, &imu_est), 1);
   ls_engine_destroy(engine);
 }
+
+TEST_CASE(c_api_attendance_check_in) {
+  const ls_geo_point office{31.8206, 117.2272, 30.0};
+  const ls_geo_point inside{31.8206 + 10.0 / 111319.49, 117.2272, 30.0};
+  ls_attendance_result result;
+  CHECK_EQ(ls_attendance_check_in(&office, "Hefei HQ", 50.0, "U1001", &inside, 1700000000.0, "",
+                                  5.0, LS_SOURCE_GNSS, 1.0, "安徽省合肥市蜀山区黄山路1号", &result),
+           1);
+  CHECK_EQ(result.success, 1);
+  CHECK_EQ(std::string(result.status), std::string("SUCCESS"));
+  CHECK_EQ(std::string(result.address), std::string("安徽省合肥市蜀山区黄山路1号"));
+  CHECK_NEAR(result.distance_m, 10.0, 0.5);
+  CHECK(std::strstr(result.plain_text, "result=SUCCESS") != nullptr);
+  CHECK(std::strstr(result.plain_text, "address=安徽省合肥市蜀山区黄山路1号") != nullptr);
+
+  const ls_geo_point outside{31.85, 117.36, 30.0};
+  CHECK_EQ(ls_attendance_check_in(&office, "Hefei HQ", 50.0, "U1001", &outside, 1700000001.0, "",
+                                  5.0, LS_SOURCE_GNSS, 1.0, "", &result),
+           1);
+  CHECK_EQ(result.success, 0);
+  CHECK_EQ(std::string(result.status), std::string("OUTSIDE"));
+  CHECK(std::strstr(result.address, "31.850000,117.360000") != nullptr);
+
+  CHECK_EQ(ls_attendance_check_in(nullptr, "x", 50.0, "U1001", &inside, 0.0, "", 5.0, LS_SOURCE_GNSS, 1.0,
+                                  "", &result),
+           0);
+}

@@ -42,6 +42,20 @@ jobs:
             ios/LocationSDK/LocationSDK.swift
           echo "Swift wrapper typecheck OK"
 
+      - name: SwiftUI attendance UI typecheck (iOS)
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          xcrun --sdk iphoneos swiftc -typecheck \
+            -target "arm64-apple-ios${SDK_VERSION}" \
+            -sdk "${SDK_PATH}" \
+            -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
+            -Xcc -I"$PWD/core/include" \
+            ios/LocationSDK/LocationSDK.swift \
+            ios/AttendanceDemo/AttendanceApp.swift \
+            ios/AttendanceDemo/AttendanceView.swift
+          echo "SwiftUI attendance UI typecheck OK"
+
       - name: Build core static library for macOS host
         run: |
           cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release \
@@ -63,10 +77,23 @@ jobs:
             "$LIB" -lc++ -o build-swift/trajectory_regression
           ./build-swift/trajectory_regression benchmark_results/dataset.jsonl benchmark_results/ios_trajectory_report.json
 
+      - name: Swift attendance check-in smoke test on macOS host
+        run: |
+          LIB="$(find build-macos -name 'liblocation_sdk.a' | head -1)"
+          test -n "$LIB"
+          xcrun swiftc -O \
+            -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
+            -Xcc -I"$PWD/core/include" \
+            ios/LocationSDK/LocationSDK.swift ios/test/AttendanceSmoke.swift \
+            "$LIB" -lc++ -o build-swift/attendance_smoke
+          ./build-swift/attendance_smoke benchmark_results/ios_attendance_report.json
+
       - name: Upload iOS trajectory report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ios-trajectory-report
-          path: benchmark_results/ios_trajectory_report.json
+          path: |
+            benchmark_results/ios_trajectory_report.json
+            benchmark_results/ios_attendance_report.json
           if-no-files-found: warn

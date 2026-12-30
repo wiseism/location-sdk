@@ -121,6 +121,33 @@ int ls_engine_ingest_imu(ls_engine* engine, double timestamp_s, double ax, doubl
 /// Drain queued geofence events. Returns number of events written (0..max_events).
 int ls_engine_poll_geofence_events(ls_engine* engine, ls_geofence_event* out_events, int max_events);
 
+/// Attendance check-in result (mirrors location_sdk::AttendanceResult).
+typedef struct ls_attendance_result {
+  int success;
+  char status[32];       ///< SUCCESS / OUTSIDE / INVALID_MEASUREMENT / INVALID_REQUEST / INVALID_CONFIG
+  char reason[64];
+  char user_id[64];
+  char timestamp[64];
+  char address[256];     ///< Reverse-geocoded address text, or "latitude,longitude"
+  char office_name[128];
+  double distance_m;
+  double radius_m;
+  double accuracy_m;
+  double latitude_deg;
+  double longitude_deg;
+  double altitude_m;
+  char plain_text[1024]; ///< Tab-separated attendance record without trailing newline
+} ls_attendance_result;
+
+/// Run one attendance check-in using LocationSDK's AttendanceService.
+/// `office_name`, `timestamp_text` and `address_text` may be null or empty.
+/// Returns 1 when `out` was filled (including OUTSIDE / INVALID_* results),
+/// 0 on null arguments.
+int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, double radius_m,
+                           const char* user_id, const ls_geo_point* position, double timestamp_s,
+                           const char* timestamp_text, double horizontal_accuracy_m, int source,
+                           double trust, const char* address_text, ls_attendance_result* out);
+
 #ifdef __cplusplus
 }
 #endif

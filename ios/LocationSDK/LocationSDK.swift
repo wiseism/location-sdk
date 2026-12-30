@@ -49,6 +49,124 @@ public struct GeofenceEvent {
     public let insideDurationMs: Int64
 }
 
+public struct AttendanceConfig {
+    public var office: GeoOrigin
+    public var radiusM: Double
+    public var officeName: String
+
+    public init(office: GeoOrigin, radiusM: Double = 50.0, officeName: String = "") {
+        self.office = office
+        self.radiusM = radiusM
+        self.officeName = officeName
+    }
+}
+
+public struct AttendancePunch {
+    public var userId: String
+    public var position: GeoOrigin
+    public var timestampS: Double
+    public var timestampText: String
+    public var accuracyM: Double
+    public var source: PositionSource
+    public var trust: Double
+    public var addressText: String
+
+    public init(userId: String, position: GeoOrigin, timestampS: Double = Date().timeIntervalSince1970,
+                timestampText: String = "", accuracyM: Double = 10.0,
+                source: PositionSource = .gnss, trust: Double = 1.0, addressText: String = "") {
+        self.userId = userId
+        self.position = position
+        self.timestampS = timestampS
+        self.timestampText = timestampText
+        self.accuracyM = accuracyM
+        self.source = source
+        self.trust = trust
+        self.addressText = addressText
+    }
+}
+
+public struct AttendanceResult {
+    public let success: Bool
+    public let status: String
+    public let reason: String
+    public let userId: String
+    public let timestamp: String
+    public let address: String
+    public let officeName: String
+    public let distanceM: Double
+    public let radiusM: Double
+    public let accuracyM: Double
+    public let latitude: Double
+    public let longitude: Double
+    public let altitude: Double
+    public let plainText: String
+}
+
+private func fixedCString<T>(_ value: inout T) -> String {
+    withUnsafePointer(to: &value) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: MemoryLayout<T>.size) {
+            String(cString: $0)
+        }
+    }
+}
+
+/// Attendance check-in built on the C++ AttendanceService through the C ABI.
+public final class AttendanceService {
+    public let config: AttendanceConfig
+
+    public init(config: AttendanceConfig) {
+        self.config = config
+    }
+
+    public func checkIn(_ punch: AttendancePunch) -> AttendanceResult? {
+        var officePoint = ls_geo_point(latitude_deg: config.office.latitude,
+                                       longitude_deg: config.office.longitude,
+                                       altitude_m: config.office.altitude)
+        var positionPoint = ls_geo_point(latitude_deg: punch.position.latitude,
+                                         longitude_deg: punch.position.longitude,
+                                         altitude_m: punch.position.altitude)
+        var raw = ls_attendance_result()
+        let ok: Int32 = withUnsafeMutablePointer(to: &raw) { outPtr in
+            config.officeName.withCString { officeName in
+                punch.userId.withCString { userId in
+                    punch.timestampText.withCString { timestampText in
+                        punch.addressText.withCString { addressText in
+                            ls_attendance_check_in(&officePoint, officeName, config.radiusM, userId,
+                                                   &positionPoint, punch.timestampS, timestampText,
+                                                   punch.accuracyM, punch.source.rawValue, punch.trust,
+                                                   addressText, outPtr)
+                        }
+                    }
+                }
+            }
+        }
+        guard ok == 1 else { return nil }
+        var status = raw.status
+        var reason = raw.reason
+        var userId = raw.user_id
+        var timestamp = raw.timestamp
+        var address = raw.address
+        var officeName = raw.office_name
+        var plainText = raw.plain_text
+        return AttendanceResult(
+            success: raw.success != 0,
+            status: fixedCString(&status),
+            reason: fixedCString(&reason),
+            userId: fixedCString(&userId),
+            timestamp: fixedCString(&timestamp),
+            address: fixedCString(&address),
+            officeName: fixedCString(&officeName),
+            distanceM: raw.distance_m,
+            radiusM: raw.radius_m,
+            accuracyM: raw.accuracy_m,
+            latitude: raw.latitude_deg,
+            longitude: raw.longitude_deg,
+            altitude: raw.altitude_m,
+            plainText: fixedCString(&plainText)
+        )
+    }
+}
+
 public final class LocationEngine {
     private var handle: OpaquePointer?
 
