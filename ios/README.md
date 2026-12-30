@@ -38,3 +38,19 @@ if let est = engine.ingest(timestamp: Date().timeIntervalSince1970,
 `ios/test/AttendanceSmoke.swift` 在 macOS host 上检查范围内成功（街道地址）、
 范围外（坐标回退）与可配置半径 x 三种情况；`ios.yml` 同时用 iPhoneOS SDK
 对 SwiftUI 页面做 typecheck 并上传 `ios_attendance_report.json`。
+
+## 学习示例工程
+
+- `ios/ObjectiveCDemo/`：**纯 Objective-C + UIKit** 考勤打卡示例（无 Swift），
+  包含程序化 Auto Layout、`CAGradientLayer`、CoreGraphics 自绘地图/圆形按钮、
+  OC 封装 C API、CoreLocation + CLGeocoder 中文地址解析、纯文本 `attendance.log`。
+  详见 `ios/ObjectiveCDemo/README.md`。
+- `ios/MixedDemo/`：**Objective-C + Swift 混编**考勤示例，演示两个方向：
+  - Swift → Objective-C：通过 Bridging Header 在 SwiftUI 页面调用 OC 服务
+    `LXMObjCAttendanceService`；
+  - Objective-C → Swift：OC 的 `AppDelegate.m` 通过生成的 `MixedDemo-Swift.h`
+    调用 Swift 的 `MixedAttendanceFormatter` 与 `MixedAttendanceBridge`（承载 SwiftUI 页面）。
+  详见 `ios/MixedDemo/README.md`。
+
+两者都在 `.github/workflows/ios.yml` 中做 iOS SDK 级类型检查，并在 macOS host
+运行打卡 smoke tests（`ios_objc_attendance_report.json`、`ios_mixed_attendance_report.json`）。

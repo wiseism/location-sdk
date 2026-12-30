@@ -1,0 +1,119 @@
+#import <Foundation/Foundation.h>
+#import <CoreLocation/CoreLocation.h>
+#import "AttendanceService.h"
+#import "AttendanceLogStore.h"
+
+static NSDictionary *RunCase(NSString *name, LSAttendanceService *service, LSAttendancePunch *punch,
+                             NSString *expectedStatus, NSString *expectedAddress, NSMutableArray *failures) {
+    LSAttendanceResult *result = [service checkIn:punch];
+    NSMutableArray<NSString *> *problems = [NSMutableArray array];
+    if (result == nil) {
+        [problems addObject:@"checkIn returned nil"];
+    } else {
+        if (![result.status isEqualToString:expectedStatus]) {
+            [problems addObject:[NSString stringWithFormat:@"status %@ != %@", result.status, expectedStatus]];
+        }
+        if (![result.address isEqualToString:expectedAddress]) {
+            [problems addObject:[NSString stringWithFormat:@"address %@ != %@", result.address, expectedAddress]];
+        }
+        if (![result.plainText containsString:[@"address=" stringByAppendingString:expectedAddress]]) {
+            [problems addObject:@"plainText missing address"];
+        }
+    }
+    BOOL passed = problems.count == 0;
+    if (!passed) {
+        [failures addObjectsFromArray:problems];
+    }
+    NSDictionary *dictionary = @{
+        @"name": name,
+        @"passed": @(passed),
+        @"status": result.status ?: @"",
+        @"address": result.address ?: @"",
+        @"distanceM": @(result.distanceMeters),
+        @"radiusM": @(result.radiusMeters)
+    };
+    NSLog(@"%@: %@ (%@, %@)", passed ? @"PASS" : @"FAIL", name, dictionary[@"status"], dictionary[@"address"]);
+    return dictionary;
+}
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        NSString *reportPath = argc > 1 ? [NSString stringWithUTF8String:argv[1]]
+                                        : @"benchmark_results/ios_objc_attendance_report.json";
+        CLLocationCoordinate2D office = CLLocationCoordinate2DMake(31.8206, 117.2272);
+        LSAttendanceConfig *config = [[LSAttendanceConfig alloc] initWithOffice:office
+                                                                   radiusMeters:50.0
+                                                                     officeName:@"Hefei HQ"];
+        LSAttendanceService *service = [[LSAttendanceService alloc] initWithConfig:config];
+        NSMutableArray *failures = [NSMutableArray array];
+        NSMutableArray *cases = [NSMutableArray array];
+
+        CLLocationCoordinate2D inside = CLLocationCoordinate2DMake(31.8206 + 10.0 / 111319.49, 117.2272);
+        LSAttendancePunch *insidePunch = [[LSAttendancePunch alloc] initWithUserId:@"U1001"
+                                                                         position:inside
+                                                                        timestamp:1700000000.0
+                                                                    timestampText:@""
+                                                                   accuracyMeters:5.0
+                                                                      addressText:@"安徽省合肥市蜀山区黄山路1号"];
+        [cases addObject:RunCase(@"inside_success_street_address", service, insidePunch, @"SUCCESS",
+                                 @"安徽省合肥市蜀山区黄山路1号", failures)];
+
+        CLLocationCoordinate2D outside = CLLocationCoordinate2DMake(31.851771, 117.366381);
+        LSAttendancePunch *outsidePunch = [[LSAttendancePunch alloc] initWithUserId:@"U1001"
+                                                                          position:outside
+                                                                         timestamp:1700000001.0
+                                                                     timestampText:@""
+                                                                    accuracyMeters:30.0
+                                                                       addressText:@""];
+        [cases addObject:RunCase(@"outside_radius_coordinate_fallback", service, outsidePunch, @"OUTSIDE",
+                                 @"31.851771,117.366381", failures)];
+
+        LSAttendanceConfig *tightConfig = [[LSAttendanceConfig alloc] initWithOffice:office
+                                                                       radiusMeters:5.0
+                                                                         officeName:@"Hefei HQ"];
+        LSAttendanceService *tightService = [[LSAttendanceService alloc] initWithConfig:tightConfig];
+        [cases addObject:RunCase(@"configurable_radius_x", tightService, insidePunch, @"OUTSIDE",
+                                 @"安徽省合肥市蜀山区黄山路1号", failures)];
+
+        // Plain-text attendance.log store.
+        NSString *tempLog = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ls_objc_attendance_test.log"];
+        [NSFileManager.defaultManager removeItemAtPath:tempLog error:nil];
+        LSAttendanceLogStore *store = [[LSAttendanceLogStore alloc] initWithFileURL:[NSURL fileURLWithPath:tempLog]];
+        NSError *writeError = nil;
+        BOOL logOK = [store appendLine:@"time=2026-12-30T01:00:00+08:00\tuser_id=U1001\tresult=SUCCESS"
+                                 error:&writeError];
+        NSArray<NSString *> *lines = [store loadLines];
+        logOK = logOK && lines.count == 1 && [lines.firstObject containsString:@"result=SUCCESS"];
+        if (!logOK) {
+            [failures addObject:@"attendance.log append/load failed"];
+        }
+        [cases addObject:@{@"name": @"plain_text_log_store", @"passed": @(logOK)}];
+        [NSFileManager.defaultManager removeItemAtPath:tempLog error:nil];
+
+        NSDictionary *report = @{
+            @"module": @"ios-objc",
+            @"cases": cases,
+            @"passed": @(failures.count == 0),
+            @"failures": failures
+        };
+        NSData *data = [NSJSONSerialization dataWithJSONObject:report
+                                                       options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                         error:nil];
+        if (data != nil) {
+            NSURL *url = [NSURL fileURLWithPath:reportPath];
+            [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                                   withIntermediateDirectories:YES
+                                                    attributes:nil
+                                                         error:nil];
+            [data writeToURL:url options:NSDataWritingAtomic error:nil];
+        }
+        if (failures.count == 0) {
+            printf("Attendance Objective-C smoke test PASSED (%lu cases)\n", (unsigned long)cases.count);
+            return 0;
+        }
+        for (NSString *failure in failures) {
+            fprintf(stderr, "FAIL: %s\n", failure.UTF8String);
+        }
+        return 1;
+    }
+}

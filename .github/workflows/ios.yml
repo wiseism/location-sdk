@@ -56,6 +56,67 @@ jobs:
             ios/AttendanceDemo/AttendanceView.swift
           echo "SwiftUI attendance UI typecheck OK"
 
+      - name: Objective-C attendance demo typecheck (iOS)
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          mkdir -p build-objc/ModuleCache
+          for file in \
+            ios/ObjectiveCDemo/main.m \
+            ios/ObjectiveCDemo/AppDelegate.m \
+            ios/ObjectiveCDemo/AttendanceViewController.m \
+            ios/ObjectiveCDemo/AttendanceService.m \
+            ios/ObjectiveCDemo/AttendanceLogStore.m \
+            ios/ObjectiveCDemo/AttendanceMiniMapView.m \
+            ios/ObjectiveCDemo/AttendancePunchButton.m; do
+            echo "Typecheck ${file}"
+            xcrun --sdk iphoneos clang -fsyntax-only -fobjc-arc -fmodules \
+              -fmodules-cache-path="$PWD/build-objc/ModuleCache" \
+              -target "arm64-apple-ios${SDK_VERSION}" \
+              -isysroot "${SDK_PATH}" \
+              -I"$PWD/core/include" \
+              -I"$PWD/ios/ObjectiveCDemo" \
+              "${file}"
+          done
+          echo "Objective-C attendance UI typecheck OK"
+
+      - name: Swift + Objective-C mixed demo typecheck (iOS)
+        run: |
+          ARCH="$(uname -m)"
+          SIM_SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          SIM_SDK_VERSION="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          echo "Using iphonesimulator SDK ${SIM_SDK_VERSION} on ${ARCH}"
+          mkdir -p build-mixed/ModuleCache
+          xcrun --sdk iphonesimulator swiftc \
+            -emit-library -parse-as-library -module-name MixedDemo \
+            -target "${ARCH}-apple-ios${SIM_SDK_VERSION}-simulator" \
+            -sdk "${SIM_SDK_PATH}" \
+            -import-objc-header "$PWD/ios/MixedDemo/MixedDemo-Bridging-Header.h" \
+            -I"$PWD/core/include" \
+            -I"$PWD/ios/MixedDemo" \
+            -emit-objc-header \
+            -emit-objc-header-path "$PWD/build-mixed/MixedDemo-Swift.h" \
+            ios/MixedDemo/SwiftInterop.swift \
+            ios/MixedDemo/MixedAttendanceModel.swift \
+            ios/MixedDemo/MixedAttendanceView.swift \
+            -o build-mixed/libMixedDemo.dylib
+          test -s build-mixed/MixedDemo-Swift.h
+          for file in \
+            ios/MixedDemo/main.m \
+            ios/MixedDemo/AppDelegate.m \
+            ios/MixedDemo/ObjCAttendanceService.m; do
+            echo "Typecheck mixed Objective-C ${file}"
+            xcrun --sdk iphonesimulator clang -fsyntax-only -fobjc-arc -fmodules \
+              -fmodules-cache-path="$PWD/build-mixed/ModuleCache" \
+              -target "${ARCH}-apple-ios${SIM_SDK_VERSION}-simulator" \
+              -isysroot "${SIM_SDK_PATH}" \
+              -I"$PWD/build-mixed" \
+              -I"$PWD/core/include" \
+              -I"$PWD/ios/MixedDemo" \
+              "${file}"
+          done
+          echo "Objective-C + Swift mixed typecheck OK"
+
       - name: Build core static library for macOS host
         run: |
           cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release \
@@ -88,6 +149,39 @@ jobs:
             "$LIB" -lc++ -o build-swift/attendance_smoke
           ./build-swift/attendance_smoke benchmark_results/ios_attendance_report.json
 
+      - name: Objective-C and mixed attendance smoke tests on macOS host
+        run: |
+          LIB="$(find build-macos -name 'liblocation_sdk.a' | head -1)"
+          test -n "$LIB"
+
+          # Pure Objective-C demo: oc service + log store + host smoke executable.
+          mkdir -p build-objc
+          xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/AttendanceService.m \
+            -Icore/include -Iios/ObjectiveCDemo -o build-objc/AttendanceService.o
+          xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/AttendanceLogStore.m \
+            -Iios/ObjectiveCDemo -o build-objc/AttendanceLogStore.o
+          xcrun clang -fobjc-arc -c ios/test/ObjCAttendanceSmoke.m \
+            -Icore/include -Iios/ObjectiveCDemo -o build-objc/ObjCAttendanceSmoke.o
+          xcrun clang -fobjc-arc \
+            build-objc/AttendanceService.o \
+            build-objc/AttendanceLogStore.o \
+            build-objc/ObjCAttendanceSmoke.o \
+            "$LIB" -lc++ -framework Foundation -framework CoreLocation \
+            -o build-objc/objc_attendance_smoke
+          ./build-objc/objc_attendance_smoke benchmark_results/ios_objc_attendance_report.json
+
+          # Mixed OC + Swift demo: Swift calls Objective-C service via bridging header.
+          mkdir -p build-mixed-host
+          xcrun clang -fobjc-arc -c ios/MixedDemo/ObjCAttendanceService.m \
+            -Icore/include -Iios/MixedDemo -o build-mixed-host/ObjCAttendanceService.o
+          xcrun swiftc -O \
+            -import-objc-header "$PWD/ios/MixedDemo/MixedDemo-Bridging-Header.h" \
+            -I"$PWD/core/include" -I"$PWD/ios/MixedDemo" \
+            ios/MixedDemo/SwiftInterop.swift ios/test/MixedInteropSmoke.swift \
+            build-mixed-host/ObjCAttendanceService.o "$LIB" -lc++ -framework Foundation \
+            -o build-mixed-host/mixed_smoke
+          ./build-mixed-host/mixed_smoke benchmark_results/ios_mixed_attendance_report.json
+
       - name: Upload iOS trajectory report
         if: always()
         uses: actions/upload-artifact@v7
@@ -96,4 +190,6 @@ jobs:
           path: |
             benchmark_results/ios_trajectory_report.json
             benchmark_results/ios_attendance_report.json
+            benchmark_results/ios_objc_attendance_report.json
+            benchmark_results/ios_mixed_attendance_report.json
           if-no-files-found: warn

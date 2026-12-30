@@ -71,6 +71,13 @@ iOS 通过 C API `ls_attendance_check_in` 暴露给 Swift `AttendanceService`，
 `ios/test/AttendanceSmoke.swift` 校验范围内成功（街道地址）、范围外（坐标回退）
 与可配置半径 x，并用 iPhoneOS SDK 对 SwiftUI 页面做 typecheck。
 
+学习示例：`ios/ObjectiveCDemo/` 为纯 Objective-C + UIKit 版本（OC 封装 C API、
+程序化 Auto Layout、CoreGraphics 自绘地图/按钮、CoreLocation 逆地理编码），
+`ios/MixedDemo/` 为 Objective-C + Swift 双向混编版本（Bridging Header 让 Swift
+调用 OC 服务；`@objc` Swift 类生成 `MixedDemo-Swift.h` 供 OC 调用并承载 SwiftUI 页面）。
+两者分别在 iOS SDK 做类型检查、在 macOS host 运行
+`ios/test/ObjCAttendanceSmoke.m` 与 `ios/test/MixedInteropSmoke.swift`。
+
 CI 实际产物示例（`attendance-record` artifact）：
 
 ```text
