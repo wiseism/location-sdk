@@ -10,6 +10,7 @@
 | [api.md](api.md) | C ABI 与各语言绑定接口说明 |
 | [performance.md](performance.md) | CI 实测性能数据、离线回放精度对比 |
 | [attendance.md](attendance.md) | 考勤打卡：可配置 x 米范围判定、纯文本记录、CLI 与 CI 验证 |
+| [algorithms-industry-2026-12.md](algorithms-industry-2026-12.md) | 算法归纳、与 2026-12 国内外工业界进展对比、差距与演进路线 |
 
 ## 快速验证（以 GitHub Actions 为准）
 
