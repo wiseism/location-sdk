@@ -34,3 +34,18 @@ node h5/test/trajectory.cjs build-h5/location_sdk.js benchmark_results/dataset.j
 `h5.yml` 分别用桌面视口/UA 与移动端视口/DPR/Mobile UA 跑 PC Web、手机 Web 两套
 profile，再由 `check_browser_report.cjs` 校验并输出报告（artifact
 `web-browser-trajectory-reports`）。
+
+## 考勤打卡 UI（对齐 Android 端）
+
+`h5/attendance.html` + `attendance.css` + `attendance.js` 是与 Android 考勤 demo
+同布局同配色的 Web 考勤页（蓝渐变头部、大号圆形时钟打卡按钮、定位示意地图、
+距离进度条、街道地址、打卡记录卡片、可折叠考勤设置与纯文本记录）。
+
+- 通过 `module.attendanceCheckIn(...)` 调用 WASM 编译的 C++ `AttendanceService`，
+  办公地点可配置 x 米范围内判定成功，纯文本记录保存在浏览器 `localStorage`
+  （key `location_sdk_attendance_log_v1`）。
+- 真实浏览器使用 `navigator.geolocation`（需要 HTTPS 或 localhost），随后异步
+  逆地理编码（Nominatim → BigDataCloud），失败或超时 4 秒回退为 WGS-84 坐标。
+- CI 用 headless Chromium 分别以 PC 与移动端 profile 自动打卡（页面支持
+  `test=1&autoPunch=1&mockLat=...&mockLon=...&mockAddress=...` 测试参数），
+  由 `h5/test/check_attendance_dom.cjs` 校验 UI 区块、结果、中文街道地址与响应式布局。

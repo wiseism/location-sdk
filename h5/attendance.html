@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B5FFF">
+  <title>考勤打卡</title>
+  <link rel="stylesheet" href="./attendance.css">
+</head>
+<body>
+  <div class="app" id="app" data-ready="loading">
+    <header class="header">
+      <div class="topbar">
+        <h1 class="title">考勤打卡</h1>
+        <button class="settings-toggle" id="settingsToggle" type="button">设置</button>
+      </div>
+      <div class="subtitle" id="headerSubtitle">12月30日 星期三 · U1001 · Hefei HQ</div>
+
+      <button class="punch-button state-idle" id="punchButton" type="button" aria-label="打卡按钮">
+        <span class="punch-halo"></span>
+        <span class="punch-ring"></span>
+        <span class="punch-disc">
+          <span class="punch-time" id="punchTime">09:41</span>
+          <span class="punch-hint" id="punchHint">点击打卡</span>
+        </span>
+      </button>
+
+      <div class="status-pill" id="statusPill">点击按钮开始定位打卡</div>
+    </header>
+
+    <main class="sheet">
+      <section class="card office-card">
+        <div class="row-between">
+          <span class="caption">办公地点</span>
+          <span class="badge badge-primary" id="officeStatusBadge">待定位</span>
+        </div>
+        <div class="office-name" id="officeNameLabel">Hefei HQ</div>
+        <div class="office-coords" id="officeCoords">31.820600, 117.227200</div>
+
+        <div class="map-frame" id="mapFrame">
+          <canvas id="miniMap" aria-label="定位示意图"></canvas>
+          <span class="map-chip map-chip-tl">定位示意</span>
+          <span class="map-chip map-chip-tr" id="mapRadiusChip">范围 50 m</span>
+          <span class="map-chip map-chip-br" id="mapDistanceChip">距办公点 --</span>
+        </div>
+
+        <div class="distance-row">
+          <div class="distance-left">
+            <div class="caption">当前距办公点</div>
+            <div class="distance-value" id="distanceValue">-- m</div>
+          </div>
+          <span class="badge badge-muted" id="distanceBadge">等待定位</span>
+        </div>
+
+        <div class="distance-bar"><div class="distance-fill" id="distanceFill"></div></div>
+        <div class="address-line" id="currentAddress">定位地址：等待定位</div>
+
+        <div class="action-row">
+          <button class="link-btn" id="fillOfficeButton" type="button">将上次定位设为办公地点</button>
+          <button class="link-btn" id="editRangeLink" type="button">修改范围 x</button>
+        </div>
+      </section>
+
+      <section class="records-section">
+        <div class="section-header">
+          <h2>打卡记录</h2>
+          <span class="record-count" id="recordCount">0 条</span>
+        </div>
+        <div id="recordsContainer"></div>
+      </section>
+
+      <div class="raw-title">纯文本记录 · attendance.log</div>
+      <pre class="raw-log" id="rawLog">(暂无记录)</pre>
+
+      <section class="card settings-card" id="settingsSection" hidden>
+        <div class="settings-header">
+          <span class="settings-title">考勤设置</span>
+          <button class="collapse-btn" id="collapseSettings" type="button">收起</button>
+        </div>
+        <p class="settings-desc">办公地点 x 米范围内打卡成功；半径 x 为配置项，修改后点击保存生效。</p>
+
+        <label class="setting-row"><span>办公名称</span><input id="officeNameInput" type="text" value="Hefei HQ"></label>
+        <label class="setting-row"><span>办公纬度</span><input id="officeLatInput" type="number" step="any" value="31.8206"></label>
+        <label class="setting-row"><span>办公经度</span><input id="officeLonInput" type="number" step="any" value="117.2272"></label>
+        <label class="setting-row"><span>范围 x(米)</span><input id="radiusInput" type="number" step="any" value="50"></label>
+        <label class="setting-row"><span>用户编号</span><input id="userIdInput" type="text" value="U1001"></label>
+        <label class="check-row"><input id="useCurrentAsOffice" type="checkbox"> 以本次定位作为办公地点（测试范围内成功）</label>
+        <button class="primary-btn" id="saveSettings" type="button">保存设置</button>
+      </section>
+
+      <div class="footer">LocationSDK · 考勤打卡 · 纯文本记录 attendance.log</div>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+  <script src="./attendance.js"></script>
+</body>
+</html>

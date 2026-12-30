@@ -70,6 +70,19 @@ jobs:
           node h5/test/check_browser_report.cjs pc benchmark_results/pc_web_dom.html benchmark_results/pc_web_trajectory_report.json
           node h5/test/check_browser_report.cjs mobile benchmark_results/mobile_web_dom.html benchmark_results/mobile_web_trajectory_report.json
 
+          ATTENDANCE_URL="http://127.0.0.1:8765/h5/attendance.html?module=/build-h5/location_sdk.js&test=1&autoPunch=1&officeName=Hefei%20HQ&officeLat=31.8206&officeLon=117.2272&userId=U1001&mockAccuracy=5&mockAddress=%E5%AE%89%E5%BE%BD%E7%9C%81%E5%90%88%E8%82%A5%E5%B8%82%E8%9C%80%E5%B1%B1%E5%8C%BA%E9%BB%84%E5%B1%B1%E8%B7%AF1%E5%8F%B7"
+          "$BROWSER" $FLAGS --window-size=1440,900 \
+            --dump-dom "${ATTENDANCE_URL}&radius=50&mockLat=31.8206&mockLon=117.2272" \
+            > benchmark_results/attendance_pc_dom.html
+          "$BROWSER" $FLAGS --window-size=390,844 --force-device-scale-factor=3 --touch-events=enabled \
+            --user-agent="Mozilla/5.0 (iPhone; CPU iPhone OS) AppleWebKit Mobile Safari" \
+            --dump-dom "${ATTENDANCE_URL}&radius=500&mockLat=31.851771&mockLon=117.366381&mockAccuracy=30" \
+            > benchmark_results/attendance_mobile_dom.html
+          node h5/test/check_attendance_dom.cjs pc benchmark_results/attendance_pc_dom.html \
+            SUCCESS "安徽省合肥市蜀山区黄山路1号"
+          node h5/test/check_attendance_dom.cjs mobile benchmark_results/attendance_mobile_dom.html \
+            OUTSIDE "安徽省合肥市蜀山区黄山路1号"
+
       - name: Upload browser trajectory reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -80,4 +93,6 @@ jobs:
             benchmark_results/mobile_web_trajectory_report.json
             benchmark_results/pc_web_dom.html
             benchmark_results/mobile_web_dom.html
+            benchmark_results/attendance_pc_dom.html
+            benchmark_results/attendance_mobile_dom.html
           if-no-files-found: warn

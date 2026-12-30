@@ -62,6 +62,23 @@ export interface WasmEngine {
 export interface LocationSdkModule {
   Engine: new (lat: number, lon: number, alt: number) => WasmEngine;
   sdkVersion(): string;
+  attendanceCheckIn(
+    officeLat: number,
+    officeLon: number,
+    officeAlt: number,
+    radiusM: number,
+    officeName: string,
+    userId: string,
+    lat: number,
+    lon: number,
+    alt: number,
+    timestampS: number,
+    timestampText: string,
+    accuracyM: number,
+    source: number,
+    trust: number,
+    addressText: string
+  ): string;
 }
 
 export type ModuleFactory = (options?: Record<string, unknown>) => Promise<LocationSdkModule>;

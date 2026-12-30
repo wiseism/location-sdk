@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "location_sdk/attendance.hpp"
 #include "location_sdk/c_api.h"
 
 namespace {
@@ -131,6 +132,37 @@ class Engine {
 
 std::string sdkVersion() { return ls_version(); }
 
+std::string attendanceCheckIn(double office_lat, double office_lon, double office_alt,
+                              double radius_m, const std::string& office_name,
+                              const std::string& user_id, double lat, double lon, double alt,
+                              double timestamp_s, const std::string& timestamp_text,
+                              double accuracy_m, int source, double trust,
+                              const std::string& address_text) {
+  location_sdk::AttendanceConfig config;
+  config.office.latitude_deg = office_lat;
+  config.office.longitude_deg = office_lon;
+  config.office.altitude_m = office_alt;
+  config.radius_m = radius_m;
+  config.office_name = office_name;
+
+  location_sdk::AttendancePunch punch;
+  punch.user_id = user_id;
+  punch.position.latitude_deg = lat;
+  punch.position.longitude_deg = lon;
+  punch.position.altitude_m = alt;
+  punch.timestamp_s = timestamp_s;
+  punch.timestamp_text = timestamp_text;
+  punch.horizontal_accuracy_m = accuracy_m;
+  punch.source = (source >= 0 && source <= 6)
+                     ? static_cast<location_sdk::PositionSource>(source)
+                     : location_sdk::PositionSource::kUnknown;
+  punch.trust = trust;
+  punch.address_text = address_text;
+
+  const location_sdk::AttendanceService service(config);
+  return service.check_in(punch).plain_text;
+}
+
 }  // namespace
 
 EMSCRIPTEN_BINDINGS(location_sdk) {
@@ -166,4 +198,5 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .function("ingest", &Engine::ingest)
       .function("pollEvents", &Engine::pollEvents);
   function("sdkVersion", &sdkVersion);
+  function("attendanceCheckIn", &attendanceCheckIn);
 }
