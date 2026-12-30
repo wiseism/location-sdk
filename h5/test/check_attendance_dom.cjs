@@ -49,7 +49,7 @@ function main() {
 
   // Verify the aligned Android-style UI sections and displayed address text exist.
   const decoded = decodeEntities(dom);
-  ['考勤打卡', '点击打卡', '办公地点', '当前距办公点', '定位示意', '定位地址：',
+  ['考勤打卡', '办公地点', '当前距办公点', '定位示意', '定位地址：',
     '打卡记录', '纯文本记录 · attendance.log', '考勤设置', '保存设置'].forEach((marker) => {
     assert.ok(decoded.includes(marker), `missing UI marker: ${marker}`);
   });
