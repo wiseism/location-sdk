@@ -104,6 +104,7 @@ jobs:
             ios/MixedDemo/MixedAttendanceModel.swift \
             ios/MixedDemo/MixedAttendanceView.swift \
             ios/LocationSDK/AttendanceSupport.swift \
+            -Xlinker -undefined -Xlinker dynamic_lookup \
             -o build-mixed/libMixedDemo.dylib
           test -s build-mixed/MixedDemo-Swift.h
           for file in \
