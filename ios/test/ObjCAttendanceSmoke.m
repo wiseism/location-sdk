@@ -121,10 +121,10 @@ int main(int argc, const char *argv[]) {
         BOOL foundDefaultFilter = NO;
         BOOL foundInstantGeofence = NO;
         for (LSAlgorithmInfo *info in algorithms) {
-            if (info.category == LS_ALGORITHM_FILTER && [info.name isEqualToString:@"kalman_cv"] && info.isDefault) {
+            if (info.category == LSAlgorithmCategoryFilter && [info.name isEqualToString:@"kalman_cv"] && info.isDefault) {
                 foundDefaultFilter = YES;
             }
-            if (info.category == LS_ALGORITHM_GEOFENCE && [info.name isEqualToString:@"instant_geofence"]) {
+            if (info.category == LSAlgorithmCategoryGeofence && [info.name isEqualToString:@"instant_geofence"]) {
                 foundInstantGeofence = YES;
             }
         }

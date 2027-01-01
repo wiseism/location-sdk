@@ -3,9 +3,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Mirrors ls_algorithm_category without requiring callers to import c_api.h.
+typedef NS_ENUM(NSInteger, LSAlgorithmCategory) {
+    LSAlgorithmCategoryOutlier = 0,
+    LSAlgorithmCategoryFusion = 1,
+    LSAlgorithmCategoryFilter = 2,
+    LSAlgorithmCategoryPdr = 3,
+    LSAlgorithmCategoryGeofence = 4,
+};
+
 /// Algorithm metadata discovered from the native plugin registry.
 @interface LSAlgorithmInfo : NSObject
-@property (nonatomic, assign, readonly) NSInteger category;
+@property (nonatomic, assign, readonly) LSAlgorithmCategory category;
 @property (nonatomic, copy, readonly) NSString *name;
 @property (nonatomic, copy, readonly) NSString *summary;
 @property (nonatomic, assign, readonly, getter=isDefault) BOOL isDefault;

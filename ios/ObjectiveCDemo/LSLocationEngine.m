@@ -5,11 +5,11 @@
 #import "location_sdk/c_api.h"
 
 @interface LSAlgorithmInfo ()
-@property (nonatomic, assign, readwrite) NSInteger category;
+@property (nonatomic, assign, readwrite) LSAlgorithmCategory category;
 @property (nonatomic, copy, readwrite) NSString *name;
 @property (nonatomic, copy, readwrite) NSString *summary;
 @property (nonatomic, assign, readwrite, getter=isDefault) BOOL isDefault;
-- (instancetype)initWithCategory:(NSInteger)category
+- (instancetype)initWithCategory:(LSAlgorithmCategory)category
                             name:(NSString *)name
                          summary:(NSString *)summary
                        isDefault:(BOOL)isDefault;
@@ -17,7 +17,7 @@
 
 @implementation LSAlgorithmInfo
 
-- (instancetype)initWithCategory:(NSInteger)category
+- (instancetype)initWithCategory:(LSAlgorithmCategory)category
                             name:(NSString *)name
                          summary:(NSString *)summary
                        isDefault:(BOOL)isDefault {
@@ -105,7 +105,7 @@
     for (int i = 0; i < written; ++i) {
         NSString *name = [NSString stringWithUTF8String:infos[i].name] ?: @"";
         NSString *summary = [NSString stringWithUTF8String:infos[i].description] ?: @"";
-        LSAlgorithmInfo *info = [[LSAlgorithmInfo alloc] initWithCategory:infos[i].category
+        LSAlgorithmInfo *info = [[LSAlgorithmInfo alloc] initWithCategory:(LSAlgorithmCategory)infos[i].category
                                                                      name:name
                                                                   summary:summary
                                                                 isDefault:infos[i].is_default != 0];
