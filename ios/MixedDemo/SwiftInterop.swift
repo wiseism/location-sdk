@@ -25,6 +25,7 @@ public final class MixedAttendanceFormatter: NSObject {
         switch status {
         case "SUCCESS": return "打卡成功"
         case "OUTSIDE": return "不在范围"
+        case "REJECTED_INTEGRITY": return "环境异常"
         case "INVALID_MEASUREMENT": return "定位质量不足"
         case "INVALID_REQUEST": return "请求无效"
         case "INVALID_CONFIG": return "配置无效"

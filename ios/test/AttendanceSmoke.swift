@@ -1,4 +1,5 @@
 import Foundation
+import CoreLocation
 
 struct AttendanceCase: Codable {
     let name: String
@@ -7,6 +8,7 @@ struct AttendanceCase: Codable {
     let address: String
     let distanceM: Double
     let radiusM: Double
+    let integrity: String
 }
 
 struct AttendanceReport: Codable {
@@ -45,9 +47,11 @@ struct AttendanceSmoke {
             expect(r.address == "安徽省合肥市蜀山区黄山路1号", "inside address \(r.address)")
             expect(abs(r.distanceM - 10.0) < 0.5, "inside distance \(r.distanceM)")
             expect(r.plainText.contains("address=安徽省合肥市蜀山区黄山路1号"), "plain text address missing")
+            expect(r.integrity == "ok", "inside integrity \(r.integrity)")
+            expect(r.plainText.contains("integrity=ok"), "plain text integrity missing")
             cases.append(AttendanceCase(name: "inside_success_street_address", passed: failures.isEmpty,
                                         status: r.status, address: r.address, distanceM: r.distanceM,
-                                        radiusM: r.radiusM))
+                                        radiusM: r.radiusM, integrity: r.integrity))
         }
 
         // Outside radius without address text: coordinate fallback.
@@ -63,7 +67,7 @@ struct AttendanceSmoke {
             expect(r.address == "31.851771,117.366381", "outside address fallback \(r.address)")
             cases.append(AttendanceCase(name: "outside_radius_coordinate_fallback", passed: failures.isEmpty,
                                         status: r.status, address: r.address, distanceM: r.distanceM,
-                                        radiusM: r.radiusM))
+                                        radiusM: r.radiusM, integrity: r.integrity))
         }
 
         // Configurable radius x: same 10 m point is outside when x = 5 m.
@@ -79,8 +83,45 @@ struct AttendanceSmoke {
         if let r = boundary {
             cases.append(AttendanceCase(name: "configurable_radius_x", passed: failures.isEmpty,
                                         status: r.status, address: r.address, distanceM: r.distanceM,
-                                        radiusM: r.radiusM))
+                                        radiusM: r.radiusM, integrity: r.integrity))
         }
+
+        // P0 integrity: mock-location flag is rejected and audited.
+        let mocked = service.checkIn(AttendancePunch(
+            userId: "U1001",
+            position: GeoOrigin(latitude: 31.8206 + 10.0 / 111319.49, longitude: 117.2272, altitude: 30.0),
+            timestampS: 1_700_000_003.0,
+            accuracyM: 5.0,
+            addressText: "安徽省合肥市蜀山区黄山路1号",
+            integrityFlags: AttendanceIntegrityFlag.mockLocation))
+        expect(mocked != nil, "mock integrity check-in returned nil")
+        if let r = mocked {
+            expect(!r.success, "mock integrity should fail")
+            expect(r.status == "REJECTED_INTEGRITY", "mock integrity status \(r.status)")
+            expect(r.integrity == "mock_location", "mock integrity label \(r.integrity)")
+            expect(r.plainText.contains("integrity=mock_location"), "plain text integrity flag missing")
+            cases.append(AttendanceCase(name: "mock_location_rejected_and_audited", passed: failures.isEmpty,
+                                        status: r.status, address: r.address, distanceM: r.distanceM,
+                                        radiusM: r.radiusM, integrity: r.integrity))
+        }
+
+        // P0 support helpers: default assessment + 55 m grid cache key + failure copy.
+        let assessment = AttendanceIntegrityChecker.assess(location: nil)
+        expect(assessment.flags == AttendanceIntegrityFlag.ok && assessment.trust == 1.0
+               && assessment.label == "ok", "default integrity assessment wrong")
+        let lat = 31.8206
+        let keyNear = AttendanceAddressResolver.gridKey(latitude: lat, longitude: 117.2272)
+        let keyNear2 = AttendanceAddressResolver.gridKey(latitude: lat + 20.0 / 111319.49, longitude: 117.2272)
+        let keyFar = AttendanceAddressResolver.gridKey(latitude: lat + 200.0 / 111319.49, longitude: 117.2272)
+        expect(keyNear == keyNear2, "55 m grid should merge nearby points")
+        expect(keyNear != keyFar, "55 m grid should separate far points")
+        let placeholder = AttendanceAddressResolver.placeholder(
+            for: CLLocation(latitude: 31.8206, longitude: 117.2272))
+        expect(placeholder.contains("暂未解析到街道地址") && placeholder.contains("31.820600,117.227200"),
+               "placeholder copy wrong: \(placeholder)")
+        cases.append(AttendanceCase(name: "integrity_and_address_support_helpers",
+                                    passed: failures.isEmpty, status: "SUPPORT", address: placeholder,
+                                    distanceM: 0, radiusM: 0, integrity: assessment.label))
 
         let report = AttendanceReport(module: "ios-swift", cases: cases, passed: failures.isEmpty,
                                       failures: failures)

@@ -37,7 +37,7 @@ final class LocationProvider: NSObject, ObservableObject, CLLocationManagerDeleg
 
     private let manager = CLLocationManager()
     private var pendingCompletion: ((CLLocation?, String?) -> Void)?
-    private var geocoder = CLGeocoder()
+    private let addressResolver = AttendanceAddressResolver.shared
 
     override init() {
         super.init()
@@ -77,18 +77,8 @@ final class LocationProvider: NSObject, ObservableObject, CLLocationManagerDeleg
     }
 
     private func resolveAddress(for location: CLLocation, completion: @escaping (String?) -> Void) {
-        geocoder.cancelGeocode()
-        geocoder = CLGeocoder()
-        geocoder.reverseGeocodeLocation(location, preferredLocale: Locale(identifier: "zh_CN")) { placemarks, _ in
-            let address = placemarks?.first.map { mark -> String in
-                let parts = [mark.administrativeArea, mark.locality, mark.subLocality, mark.name]
-                    .compactMap { $0 }
-                    .filter { !$0.isEmpty }
-                var unique: [String] = []
-                for part in parts where !unique.contains(part) { unique.append(part) }
-                return unique.joined()
-            }
-            DispatchQueue.main.async { completion(address?.isEmpty == true ? nil : address) }
+        addressResolver.resolve(location) { address in
+            completion(address)
         }
     }
 
@@ -231,6 +221,8 @@ final class AttendanceViewModel: ObservableObject {
         }
         let service = AttendanceService(config: AttendanceConfig(
             office: office, radiusM: settings.radiusM, officeName: settings.officeName))
+        let integrity = AttendanceIntegrityChecker.assess(location: location)
+        let displayAddress = (address?.isEmpty == false) ? address! : AttendanceAddressResolver.placeholder(for: location)
         let now = Date()
         let punch = AttendancePunch(
             userId: settings.userId,
@@ -239,14 +231,15 @@ final class AttendanceViewModel: ObservableObject {
             timestampText: Self.iso8601Formatter.string(from: now),
             accuracyM: max(1.0, location.horizontalAccuracy),
             source: .gnss,
-            trust: 1.0,
-            addressText: address ?? "")
+            trust: integrity.trust,
+            addressText: displayAddress,
+            integrityFlags: integrity.flags)
         guard let result = service.checkIn(punch) else {
             finishError("打卡失败，请重试")
             return
         }
         let normalizedAddress = result.address.isEmpty
-            ? String(format: "%.6f,%.6f", position.latitude, position.longitude)
+            ? AttendanceAddressResolver.placeholder(for: location)
             : result.address
         currentAddressLine = "定位地址：" + normalizedAddress
         lastDistanceM = result.distanceM
@@ -270,6 +263,10 @@ final class AttendanceViewModel: ObservableObject {
             punchState = "outside"
             statusMessage = "不在考勤范围，请靠近办公地点"
             toast("不在范围，打卡未成功")
+        } else if result.status == "REJECTED_INTEGRITY" {
+            punchState = "error"
+            statusMessage = "检测到模拟位置或风险环境，无法打卡（\(result.integrity)）"
+            toast("环境异常，打卡被拒绝")
         } else if result.status == "INVALID_MEASUREMENT" {
             punchState = "error"
             statusMessage = "定位质量不足，未打卡成功"
@@ -657,7 +654,10 @@ struct AttendanceView: View {
 
     private func recordCard(_ record: AttendanceRecord) -> some View {
         let success = record.status == "SUCCESS"
-        let statusText = success ? "打卡成功" : (record.status == "OUTSIDE" ? "不在范围" : record.status)
+        let statusText = success ? "打卡成功"
+            : (record.status == "OUTSIDE" ? "不在范围"
+            : (record.status == "REJECTED_INTEGRITY" ? "环境异常"
+            : (record.status == "INVALID_MEASUREMENT" ? "定位质量不足" : record.status)))
         let color = success ? Palette.success : Palette.warning
         return HStack(alignment: .top, spacing: 12) {
             Text(success ? "✓" : "!")

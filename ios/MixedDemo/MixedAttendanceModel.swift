@@ -30,7 +30,7 @@ final class MixedLocationProvider: NSObject, ObservableObject, CLLocationManager
     @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
 
     private let manager = CLLocationManager()
-    private var geocoder = CLGeocoder()
+    private let addressResolver = AttendanceAddressResolver.shared
     private var pending: ((CLLocation?, String?) -> Void)?
 
     override init() {
@@ -57,20 +57,8 @@ final class MixedLocationProvider: NSObject, ObservableObject, CLLocationManager
             finish(nil, nil)
             return
         }
-        geocoder.cancelGeocode()
-        geocoder = CLGeocoder()
-        geocoder.reverseGeocodeLocation(location, preferredLocale: Locale(identifier: "zh_CN")) { [weak self] placemarks, _ in
-            let address: String? = placemarks?.first.map { mark in
-                let parts = [mark.administrativeArea, mark.locality, mark.subLocality, mark.name]
-                    .compactMap { $0 }
-                    .filter { !$0.isEmpty }
-                var unique: [String] = []
-                for part in parts where !unique.contains(part) { unique.append(part) }
-                return unique.joined()
-            }
-            DispatchQueue.main.async {
-                self?.finish(location, address?.isEmpty == true ? nil : address)
-            }
+        addressResolver.resolve(location) { [weak self] address in
+            self?.finish(location, address)
         }
     }
 
@@ -207,6 +195,8 @@ final class MixedAttendanceModel: ObservableObject {
                                              radiusMeters: settings.radiusM,
                                              officeName: settings.officeName)
         let service = LXMObjCAttendanceService(config: config)
+        let integrity = AttendanceIntegrityChecker.assess(location: location)
+        let displayAddress = (address?.isEmpty == false) ? address! : AttendanceAddressResolver.placeholder(for: location)
         let now = Date()
         let punch = LXMObjCAttendancePunch(userId: settings.userId,
                                            latitude: position.latitude,
@@ -214,12 +204,14 @@ final class MixedAttendanceModel: ObservableObject {
                                            timestamp: now.timeIntervalSince1970,
                                            timestampText: Self.isoFormatter.string(from: now),
                                            accuracyMeters: max(1.0, location.horizontalAccuracy),
-                                           addressText: address ?? "")
+                                           addressText: displayAddress,
+                                           integrityFlags: integrity.flags,
+                                           trust: integrity.trust)
         guard let result = service.checkIn(punch) else {
             finishError("打卡失败，请重试")
             return
         }
-        addressLine = "定位地址：" + result.address
+        addressLine = "定位地址：" + (result.address.isEmpty ? AttendanceAddressResolver.placeholder(for: location) : result.address)
         lastDistanceM = result.distanceMeters
         let title = MixedAttendanceFormatter.statusTitle(result.status)
         records.insert(MixedAttendanceRecord(timeText: result.timestamp,
@@ -240,6 +232,10 @@ final class MixedAttendanceModel: ObservableObject {
             punchState = "outside"
             statusMessage = "不在考勤范围，请靠近办公地点"
             toast("不在范围，打卡未成功")
+        } else if result.status == "REJECTED_INTEGRITY" {
+            punchState = "error"
+            statusMessage = "检测到模拟位置或风险环境，无法打卡（\(result.integrity)）"
+            toast("环境异常，打卡被拒绝")
         } else {
             punchState = "error"
             statusMessage = result.status == "INVALID_MEASUREMENT" ? "定位质量不足，未打卡成功" : "打卡失败：" + result.status

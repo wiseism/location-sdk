@@ -70,10 +70,12 @@ public struct AttendancePunch {
     public var source: PositionSource
     public var trust: Double
     public var addressText: String
+    public var integrityFlags: Int32
 
     public init(userId: String, position: GeoOrigin, timestampS: Double = Date().timeIntervalSince1970,
                 timestampText: String = "", accuracyM: Double = 10.0,
-                source: PositionSource = .gnss, trust: Double = 1.0, addressText: String = "") {
+                source: PositionSource = .gnss, trust: Double = 1.0, addressText: String = "",
+                integrityFlags: Int32 = 0) {
         self.userId = userId
         self.position = position
         self.timestampS = timestampS
@@ -82,6 +84,7 @@ public struct AttendancePunch {
         self.source = source
         self.trust = trust
         self.addressText = addressText
+        self.integrityFlags = integrityFlags
     }
 }
 
@@ -99,6 +102,7 @@ public struct AttendanceResult {
     public let latitude: Double
     public let longitude: Double
     public let altitude: Double
+    public let integrity: String
     public let plainText: String
 }
 
@@ -131,10 +135,10 @@ public final class AttendanceService {
                 punch.userId.withCString { userId in
                     punch.timestampText.withCString { timestampText in
                         punch.addressText.withCString { addressText in
-                            ls_attendance_check_in(&officePoint, officeName, config.radiusM, userId,
-                                                   &positionPoint, punch.timestampS, timestampText,
-                                                   punch.accuracyM, punch.source.rawValue, punch.trust,
-                                                   addressText, outPtr)
+                            ls_attendance_check_in_ex(&officePoint, officeName, config.radiusM, userId,
+                                                      &positionPoint, punch.timestampS, timestampText,
+                                                      punch.accuracyM, punch.source.rawValue, punch.trust,
+                                                      punch.integrityFlags, addressText, outPtr)
                         }
                     }
                 }
@@ -147,6 +151,7 @@ public final class AttendanceService {
         var timestamp = raw.timestamp
         var address = raw.address
         var officeName = raw.office_name
+        var integrity = raw.integrity
         var plainText = raw.plain_text
         return AttendanceResult(
             success: raw.success != 0,
@@ -162,6 +167,7 @@ public final class AttendanceService {
             latitude: raw.latitude_deg,
             longitude: raw.longitude_deg,
             altitude: raw.altitude_m,
+            integrity: fixedCString(&integrity),
             plainText: fixedCString(&plainText)
         )
     }

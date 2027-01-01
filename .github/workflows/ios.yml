@@ -39,7 +39,8 @@ jobs:
             -sdk "${SDK_PATH}" \
             -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
             -Xcc -I"$PWD/core/include" \
-            ios/LocationSDK/LocationSDK.swift
+            ios/LocationSDK/LocationSDK.swift \
+            ios/LocationSDK/AttendanceSupport.swift
           echo "Swift wrapper typecheck OK"
 
       - name: SwiftUI attendance UI typecheck (iOS)
@@ -52,6 +53,7 @@ jobs:
             -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
             -Xcc -I"$PWD/core/include" \
             ios/LocationSDK/LocationSDK.swift \
+            ios/LocationSDK/AttendanceSupport.swift \
             ios/AttendanceDemo/AttendanceApp.swift \
             ios/AttendanceDemo/AttendanceView.swift
           echo "SwiftUI attendance UI typecheck OK"
@@ -66,6 +68,8 @@ jobs:
             ios/ObjectiveCDemo/AppDelegate.m \
             ios/ObjectiveCDemo/AttendanceViewController.m \
             ios/ObjectiveCDemo/AttendanceService.m \
+            ios/ObjectiveCDemo/LSIntegrityChecker.m \
+            ios/ObjectiveCDemo/LSAddressResolver.m \
             ios/ObjectiveCDemo/AttendanceLogStore.m \
             ios/ObjectiveCDemo/AttendanceMiniMapView.m \
             ios/ObjectiveCDemo/AttendancePunchButton.m; do
@@ -99,6 +103,7 @@ jobs:
             ios/MixedDemo/SwiftInterop.swift \
             ios/MixedDemo/MixedAttendanceModel.swift \
             ios/MixedDemo/MixedAttendanceView.swift \
+            ios/LocationSDK/AttendanceSupport.swift \
             -o build-mixed/libMixedDemo.dylib
           test -s build-mixed/MixedDemo-Swift.h
           for file in \
@@ -145,8 +150,9 @@ jobs:
           xcrun swiftc -O \
             -Xcc -fmodule-map-file="$PWD/ios/LocationSDK/module.modulemap" \
             -Xcc -I"$PWD/core/include" \
-            ios/LocationSDK/LocationSDK.swift ios/test/AttendanceSmoke.swift \
-            "$LIB" -lc++ -o build-swift/attendance_smoke
+            ios/LocationSDK/LocationSDK.swift ios/LocationSDK/AttendanceSupport.swift \
+            ios/test/AttendanceSmoke.swift \
+            "$LIB" -lc++ -framework MapKit -framework CoreLocation -o build-swift/attendance_smoke
           ./build-swift/attendance_smoke benchmark_results/ios_attendance_report.json
 
       - name: Objective-C and mixed attendance smoke tests on macOS host
@@ -158,12 +164,15 @@ jobs:
           mkdir -p build-objc
           xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/AttendanceService.m \
             -Icore/include -Iios/ObjectiveCDemo -o build-objc/AttendanceService.o
+          xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/LSIntegrityChecker.m \
+            -Iios/ObjectiveCDemo -o build-objc/LSIntegrityChecker.o
           xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/AttendanceLogStore.m \
             -Iios/ObjectiveCDemo -o build-objc/AttendanceLogStore.o
           xcrun clang -fobjc-arc -c ios/test/ObjCAttendanceSmoke.m \
             -Icore/include -Iios/ObjectiveCDemo -o build-objc/ObjCAttendanceSmoke.o
           xcrun clang -fobjc-arc \
             build-objc/AttendanceService.o \
+            build-objc/LSIntegrityChecker.o \
             build-objc/AttendanceLogStore.o \
             build-objc/ObjCAttendanceSmoke.o \
             "$LIB" -lc++ -framework Foundation -framework CoreLocation \

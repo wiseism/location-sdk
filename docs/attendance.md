@@ -41,13 +41,35 @@
 | `INVALID_MEASUREMENT` | false | 定位测量被 SDK 拒绝（如精度超过 100 m，reason=`invalid_accuracy`） |
 | `INVALID_REQUEST` | false | 用户编号为空、位置/时间/精度非法 |
 | `INVALID_CONFIG` | false | 办公地点非法或 `radius_m <= 0` |
+| `REJECTED_INTEGRITY` | false | 设备完整性风险（模拟定位/虚拟定位 App/root/越狱/模拟器）或 `trust < 0.5`，reason 为 `mock_location` 等或 `untrusted_source` |
+
+设备完整性位掩码定义在 `AttendanceIntegrityFlag`（与 C API `ls_attendance_integrity_flag` 一致）：
+`mock_location=1`、`developer_options=2`、`usb_debugging=4`、`emulator=8`、
+`rooted_or_jailbroken=16`、`virtual_location_app=32`。前四项中的阻断位
+（mock/virtual/root/emulator）会拒绝打卡，其余仅写入审计不阻断（避免开发机插 USB 调试导致无法打卡）。
+
+## P0 反作弊与服务端强制校验
+
+- **端侧**：Android `IntegrityChecker` 检测 mock location（API 31+ `Location.isMock()`，旧版
+  `isFromMockProvider()`）、开发者选项/ADB、模拟器、root 文件与已知虚拟定位包；iOS
+  `AttendanceIntegrityChecker` / `LSIntegrityChecker` 使用 `CLLocation.sourceInformation`
+  的 `isSimulatedBySoftware` / `isProducedByAccessory` 与越狱路径检测；H5 无可靠 OS 检测，依赖服务端。
+  各端通过 `ls_attendance_check_in_ex(..., integrity_flags, ...)` 传给 core。
+- **服务端**：`server/attendance_server.py` 是参考实现（Python 标准库 + SQLite），由服务端持有
+  办公点和半径 x，校验 HMAC-SHA256 签名、±120 s 时间窗、nonce 防重放、按用户限流、
+  完整性阻断位，重新计算 haversine 距离并落审计表；协议见 `server/README.md`。
+- **逆地理编码**：Android `AddressResolver`、H5 `attendance.js`、iOS `AttendanceAddressResolver`
+  / `LSAddressResolver` 统一使用 55 m 网格缓存（30 分钟）、并发请求合并、1100 ms 令牌桶、
+  失败 30 s 内快速失败、1.5 s 超时；iOS 26+ 迁移到 MapKit `MKReverseGeocodingRequest`
+  （`MKMapItem.address.fullAddress`），低版本回退 `CLGeocoder`。失败时 UI 文案为
+  `暂未解析到街道地址（坐标 lat,lon）`，避免只显示裸坐标。
 
 ## 纯文本记录格式
 
 每个打卡请求追加一行制表符分隔的纯文本，包含打卡时间、用户编号、定位地理地址：
 
 ```text
-time=<time>\tuser_id=<id>\taddress=<latitude,longitude>\tresult=<status>\tdistance_m=<...>\tradius_m=<...>\toffice=<name>\taccuracy_m=<...>
+time=<time>\tuser_id=<id>\taddress=<latitude,longitude>\tresult=<status>\tdistance_m=<...>\tradius_m=<...>\toffice=<name>\taccuracy_m=<...>\tintegrity=<flag>
 ```
 
 说明：离线 C++ SDK 不依赖网络逆地理编码，默认“定位地理地址”记录为 WGS-84 坐标文本
@@ -65,11 +87,12 @@ H5 考勤页 `h5/attendance.html` 使用同一套 WASM `AttendanceService`（emb
 `attendanceCheckIn`）与安卓同款布局/配色，浏览器 `navigator.geolocation` 定位，
 Nominatim → BigDataCloud 逆地理编码失败回退坐标，纯文本记录保存在 `localStorage`。
 
-iOS 通过 C API `ls_attendance_check_in` 暴露给 Swift `AttendanceService`，在
-`ios/AttendanceDemo/` 提供同布局的 SwiftUI 考勤页（`CoreLocation` + `CLGeocoder`），
-纯文本记录追加到 Documents/attendance.log；CI 在 macOS host 上运行
-`ios/test/AttendanceSmoke.swift` 校验范围内成功（街道地址）、范围外（坐标回退）
-与可配置半径 x，并用 iPhoneOS SDK 对 SwiftUI 页面做 typecheck。
+iOS 通过 C API `ls_attendance_check_in_ex` 暴露给 Swift `AttendanceService` 与 Objective-C
+`LSAttendanceService` / 混编 `LXMObjCAttendanceService`，在 `ios/AttendanceDemo/` 提供同布局的
+SwiftUI 考勤页（`CoreLocation` + P0 完整性检测 + 共享逆地理管线），纯文本记录追加到
+Documents/attendance.log；CI 在 macOS host 上运行 `ios/test/AttendanceSmoke.swift`、
+`ObjCAttendanceSmoke.m` 与 `MixedInteropSmoke.swift` 校验范围内成功、范围外、可配置半径 x
+与模拟定位拒绝/审计，并用 iPhoneOS SDK 对 SwiftUI/OC/混编页面做 typecheck。
 
 学习示例：`ios/ObjectiveCDemo/` 为纯 Objective-C + UIKit 版本（OC 封装 C API、
 程序化 Auto Layout、CoreGraphics 自绘地图/按钮、CoreLocation 逆地理编码），
@@ -81,8 +104,8 @@ iOS 通过 C API `ls_attendance_check_in` 暴露给 Swift `AttendanceService`，
 CI 实际产物示例（`attendance-record` artifact）：
 
 ```text
-time=2026-12-29T10:15:30+08:00	user_id=U1001	address=31.820600,117.227200	result=SUCCESS	distance_m=0.000	radius_m=50.000	office=Hefei HQ	accuracy_m=5.000
-time=2026-12-29T10:16:00+08:00	user_id=U1002	address=31.820600,117.228200	result=OUTSIDE	distance_m=94.677	radius_m=50.000	office=	accuracy_m=5.000
+time=2026-12-29T10:15:30+08:00	user_id=U1001	address=31.820600,117.227200	result=SUCCESS	distance_m=0.000	radius_m=50.000	office=Hefei HQ	accuracy_m=5.000	integrity=ok
+time=2026-12-29T10:16:00+08:00	user_id=U1002	address=31.820600,117.228200	result=OUTSIDE	distance_m=94.677	radius_m=50.000	office=	accuracy_m=5.000	integrity=ok
 ```
 
 ## CLI 用法

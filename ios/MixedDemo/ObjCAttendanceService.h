@@ -25,6 +25,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readonly) NSString *timestampText;
 @property (nonatomic, assign, readonly) double accuracyMeters;
 @property (nonatomic, copy, readonly) NSString *addressText;
+@property (nonatomic, assign, readonly) int integrityFlags;
+@property (nonatomic, assign, readonly) double trust;
 
 - (instancetype)initWithUserId:(NSString *)userId
                       latitude:(double)latitude
@@ -32,7 +34,16 @@ NS_ASSUME_NONNULL_BEGIN
                      timestamp:(NSTimeInterval)timestamp
                  timestampText:(NSString *)timestampText
                 accuracyMeters:(double)accuracyMeters
-                   addressText:(NSString *)addressText NS_DESIGNATED_INITIALIZER;
+                   addressText:(NSString *)addressText;
+- (instancetype)initWithUserId:(NSString *)userId
+                      latitude:(double)latitude
+                     longitude:(double)longitude
+                     timestamp:(NSTimeInterval)timestamp
+                 timestampText:(NSString *)timestampText
+                accuracyMeters:(double)accuracyMeters
+                   addressText:(NSString *)addressText
+                integrityFlags:(int)integrityFlags
+                         trust:(double)trust NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -50,6 +61,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign, readonly) double accuracyMeters;
 @property (nonatomic, assign, readonly) double latitude;
 @property (nonatomic, assign, readonly) double longitude;
+@property (nonatomic, copy, readonly) NSString *integrity;
 @property (nonatomic, copy, readonly) NSString *plainText;
 @end
 

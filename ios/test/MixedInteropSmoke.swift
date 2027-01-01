@@ -20,6 +20,9 @@ func runCase(name: String, service: LXMObjCAttendanceService, punch: LXMObjCAtte
         if !result.plainText.contains("address=\(expectedAddress)") {
             problems.append("plainText missing address")
         }
+        if !result.plainText.contains("integrity=") || result.integrity.isEmpty {
+            problems.append("plainText/result missing integrity")
+        }
     } else {
         problems.append("checkIn returned nil")
     }
@@ -31,7 +34,8 @@ func runCase(name: String, service: LXMObjCAttendanceService, punch: LXMObjCAtte
         "status": result?.status ?? "",
         "address": result?.address ?? "",
         "distanceM": result?.distanceMeters ?? 0.0,
-        "radiusM": result?.radiusMeters ?? 0.0
+        "radiusM": result?.radiusMeters ?? 0.0,
+        "integrity": result?.integrity ?? ""
     ]
 }
 
@@ -78,10 +82,27 @@ struct MixedInteropSmoke {
                              punch: inside, expectedStatus: "OUTSIDE",
                              expectedAddress: "安徽省合肥市蜀山区黄山路1号", failures: &failures))
 
+        let mockConfig = LXMObjCAttendanceConfig(officeLatitude: 31.8206, longitude: 117.2272,
+                                                 radiusMeters: 50.0, officeName: "Hefei HQ")
+        let mockService = LXMObjCAttendanceService(config: mockConfig)
+        let mockPunch = LXMObjCAttendancePunch(userId: "U1001",
+                                               latitude: 31.8206 + 10.0 / 111319.49,
+                                               longitude: 117.2272,
+                                               timestamp: 1_700_000_003.0,
+                                               timestampText: "",
+                                               accuracyMeters: 5.0,
+                                               addressText: "安徽省合肥市蜀山区黄山路1号",
+                                               integrityFlags: 1,
+                                               trust: 0.2)
+        cases.append(runCase(name: "swift_calls_objc_mock_location_rejected", service: mockService,
+                             punch: mockPunch, expectedStatus: "REJECTED_INTEGRITY",
+                             expectedAddress: "安徽省合肥市蜀山区黄山路1号", failures: &failures))
+
         let formatter = MixedAttendanceFormatter()
         let summary = formatter.summary(status: "SUCCESS", distanceMeters: 10.0)
         let formatterOK = summary.contains("打卡成功") && summary.contains("10.0m")
             && MixedAttendanceFormatter.statusTitle("OUTSIDE") == "不在范围"
+            && MixedAttendanceFormatter.statusTitle("REJECTED_INTEGRITY") == "环境异常"
         if !formatterOK { failures.append("Swift formatter summary/title wrong: \(summary)") }
         cases.append(["name": "swift_formatter_api", "passed": formatterOK])
 

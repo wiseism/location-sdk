@@ -5,10 +5,12 @@
 #import "AttendancePunchButton.h"
 #import "AttendanceService.h"
 #import "AttendanceTheme.h"
+#import "LSAddressResolver.h"
+#import "LSIntegrityChecker.h"
 
 @interface AttendanceViewController () <CLLocationManagerDelegate>
 @property (nonatomic, strong) CLLocationManager *locationManager;
-@property (nonatomic, strong) CLGeocoder *geocoder;
+@property (nonatomic, strong) LSAddressResolver *addressResolver;
 @property (nonatomic, strong) LSAttendanceLogStore *logStore;
 
 @property (nonatomic, strong) UIScrollView *scrollView;
@@ -133,7 +135,7 @@
     self.locationManager = [[CLLocationManager alloc] init];
     self.locationManager.delegate = self;
     self.locationManager.desiredAccuracy = kCLLocationAccuracyBest;
-    self.geocoder = [[CLGeocoder alloc] init];
+    self.addressResolver = [LSAddressResolver sharedResolver];
 }
 
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
@@ -154,32 +156,12 @@
     if (location == nil) {
         return;
     }
-    [self.geocoder cancelGeocode];
-    self.geocoder = [[CLGeocoder alloc] init];
     __weak typeof(self) weakSelf = self;
-    [self.geocoder reverseGeocodeLocation:location
-                          preferredLocale:[NSLocale localeWithLocaleIdentifier:@"zh_CN"]
-                        completionHandler:^(NSArray<CLPlacemark *> * _Nullable placemarks, NSError * _Nullable error) {
-        NSString *address = [weakSelf addressFromPlacemark:placemarks.firstObject];
+    [self.addressResolver resolveLocation:location completion:^(NSString * _Nullable address) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [weakSelf performPunchWithLocation:location address:address];
         });
     }];
-}
-
-- (nullable NSString *)addressFromPlacemark:(nullable CLPlacemark *)placemark {
-    if (placemark == nil) return nil;
-    NSArray<NSString *> *parts = @[placemark.administrativeArea ?: @"",
-                                   placemark.locality ?: @"",
-                                   placemark.subLocality ?: @"",
-                                   placemark.name ?: @""];
-    NSMutableArray<NSString *> *unique = [NSMutableArray array];
-    for (NSString *part in parts) {
-        if (part.length > 0 && ![unique containsObject:part]) {
-            [unique addObject:part];
-        }
-    }
-    return unique.count > 0 ? [unique componentsJoinedByString:@""] : nil;
 }
 
 - (void)punchTapped {
@@ -233,13 +215,17 @@
                                                                radiusMeters:self.radiusMeters
                                                                  officeName:self.officeName];
     LSAttendanceService *service = [[LSAttendanceService alloc] initWithConfig:config];
+    LSIntegrityResult *integrity = [LSIntegrityChecker evaluateLocation:location];
+    NSString *displayAddress = address.length > 0 ? address : [LSAddressResolver placeholderForLocation:location];
     NSDate *now = [NSDate date];
     LSAttendancePunch *punch = [[LSAttendancePunch alloc] initWithUserId:self.userId
                                                                position:position
                                                               timestamp:now.timeIntervalSince1970
                                                           timestampText:[self.isoFormatter stringFromDate:now]
                                                          accuracyMeters:MAX(1.0, location.horizontalAccuracy)
-                                                            addressText:address ?: @""];
+                                                            addressText:displayAddress
+                                                         integrityFlags:integrity.flags
+                                                                  trust:integrity.trust];
     LSAttendanceResult *result = [service checkIn:punch];
     self.isPunching = NO;
     if (result == nil) {
@@ -269,6 +255,9 @@
     } else if ([result.status isEqualToString:@"OUTSIDE"]) {
         self.punchState = @"outside";
         self.statusLabel.text = @"不在考勤范围，请靠近办公地点";
+    } else if ([result.status isEqualToString:@"REJECTED_INTEGRITY"]) {
+        self.punchState = @"error";
+        self.statusLabel.text = [NSString stringWithFormat:@"检测到模拟位置或风险环境，无法打卡（%@）", result.integrity];
     } else if ([result.status isEqualToString:@"INVALID_MEASUREMENT"]) {
         self.punchState = @"error";
         self.statusLabel.text = @"定位质量不足，未打卡成功";
@@ -773,9 +762,11 @@
 
 - (UIView *)recordCardWithResult:(LSAttendanceResult *)result {
     const BOOL success = result.success;
-    const BOOL outside = [result.status isEqualToString:@"OUTSIDE"];
     UIColor *color = success ? LSSuccessColor() : LSWarningColor();
-    NSString *statusText = success ? @"打卡成功" : (outside ? @"不在范围" : result.status);
+    NSString *statusText = success ? @"打卡成功"
+        : ([result.status isEqualToString:@"OUTSIDE"] ? @"不在范围"
+        : ([result.status isEqualToString:@"REJECTED_INTEGRITY"] ? @"环境异常"
+        : ([result.status isEqualToString:@"INVALID_MEASUREMENT"] ? @"定位质量不足" : result.status)));
 
     UIView *card = [[UIView alloc] init];
     card.backgroundColor = UIColor.whiteColor;

@@ -2,6 +2,7 @@
 #import <CoreLocation/CoreLocation.h>
 #import "AttendanceService.h"
 #import "AttendanceLogStore.h"
+#import "LSIntegrityChecker.h"
 
 static NSDictionary *RunCase(NSString *name, LSAttendanceService *service, LSAttendancePunch *punch,
                              NSString *expectedStatus, NSString *expectedAddress, NSMutableArray *failures) {
@@ -19,6 +20,9 @@ static NSDictionary *RunCase(NSString *name, LSAttendanceService *service, LSAtt
         if (![result.plainText containsString:[@"address=" stringByAppendingString:expectedAddress]]) {
             [problems addObject:@"plainText missing address"];
         }
+        if (![result.plainText containsString:@"integrity="] || result.integrity.length == 0) {
+            [problems addObject:@"plainText/result missing integrity"];
+        }
     }
     BOOL passed = problems.count == 0;
     if (!passed) {
@@ -30,7 +34,8 @@ static NSDictionary *RunCase(NSString *name, LSAttendanceService *service, LSAtt
         @"status": result.status ?: @"",
         @"address": result.address ?: @"",
         @"distanceM": @(result.distanceMeters),
-        @"radiusM": @(result.radiusMeters)
+        @"radiusM": @(result.radiusMeters),
+        @"integrity": result.integrity ?: @""
     };
     NSLog(@"%@: %@ (%@, %@)", passed ? @"PASS" : @"FAIL", name, dictionary[@"status"], dictionary[@"address"]);
     return dictionary;
@@ -74,6 +79,26 @@ int main(int argc, const char *argv[]) {
         LSAttendanceService *tightService = [[LSAttendanceService alloc] initWithConfig:tightConfig];
         [cases addObject:RunCase(@"configurable_radius_x", tightService, insidePunch, @"OUTSIDE",
                                  @"安徽省合肥市蜀山区黄山路1号", failures)];
+
+        // P0 integrity: mock-location flag is rejected and audited.
+        LSAttendancePunch *mockPunch = [[LSAttendancePunch alloc] initWithUserId:@"U1001"
+                                                                        position:inside
+                                                                       timestamp:1700000003.0
+                                                                   timestampText:@""
+                                                                  accuracyMeters:5.0
+                                                                     addressText:@"安徽省合肥市蜀山区黄山路1号"
+                                                                  integrityFlags:LSIntegrityFlagMockLocation
+                                                                           trust:0.2];
+        [cases addObject:RunCase(@"mock_location_rejected_and_audited", service, mockPunch,
+                                 @"REJECTED_INTEGRITY", @"安徽省合肥市蜀山区黄山路1号", failures)];
+
+        LSIntegrityResult *defaultIntegrity = [LSIntegrityChecker evaluateLocation:nil];
+        BOOL integrityOK = defaultIntegrity.flags == LSIntegrityFlagOk
+            && [defaultIntegrity.label isEqualToString:@"ok"] && defaultIntegrity.trust == 1.0;
+        if (!integrityOK) {
+            [failures addObject:@"default LSIntegrityChecker result wrong"];
+        }
+        [cases addObject:@{@"name": @"integrity_checker_default", @"passed": @(integrityOK)}];
 
         // Plain-text attendance.log store.
         NSString *tempLog = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ls_objc_attendance_test.log"];

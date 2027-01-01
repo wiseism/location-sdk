@@ -33,6 +33,26 @@
                  timestampText:(NSString *)timestampText
                 accuracyMeters:(double)accuracyMeters
                    addressText:(NSString *)addressText {
+    return [self initWithUserId:userId
+                       latitude:latitude
+                      longitude:longitude
+                      timestamp:timestamp
+                  timestampText:timestampText
+                 accuracyMeters:accuracyMeters
+                    addressText:addressText
+                 integrityFlags:0
+                          trust:1.0];
+}
+
+- (instancetype)initWithUserId:(NSString *)userId
+                      latitude:(double)latitude
+                     longitude:(double)longitude
+                     timestamp:(NSTimeInterval)timestamp
+                 timestampText:(NSString *)timestampText
+                accuracyMeters:(double)accuracyMeters
+                   addressText:(NSString *)addressText
+                integrityFlags:(int)integrityFlags
+                         trust:(double)trust {
     self = [super init];
     if (self) {
         _userId = [userId copy];
@@ -42,6 +62,8 @@
         _timestampText = [timestampText copy];
         _accuracyMeters = accuracyMeters;
         _addressText = [addressText copy];
+        _integrityFlags = integrityFlags;
+        _trust = trust;
     }
     return self;
 }
@@ -65,6 +87,7 @@
         _accuracyMeters = raw->accuracy_m;
         _latitude = raw->latitude_deg;
         _longitude = raw->longitude_deg;
+        _integrity = [NSString stringWithUTF8String:raw->integrity] ?: @"";
         _plainText = [NSString stringWithUTF8String:raw->plain_text] ?: @"";
     }
     return self;
@@ -91,11 +114,11 @@
     ls_geo_point position = {punch.latitude, punch.longitude, 0.0};
     ls_attendance_result raw;
     memset(&raw, 0, sizeof(raw));
-    const int ok = ls_attendance_check_in(&office, self.config.officeName.UTF8String,
-                                          self.config.radiusMeters, punch.userId.UTF8String,
-                                          &position, punch.timestamp, punch.timestampText.UTF8String,
-                                          punch.accuracyMeters, LS_SOURCE_GNSS, 1.0,
-                                          punch.addressText.UTF8String, &raw);
+    const int ok = ls_attendance_check_in_ex(&office, self.config.officeName.UTF8String,
+                                             self.config.radiusMeters, punch.userId.UTF8String,
+                                             &position, punch.timestamp, punch.timestampText.UTF8String,
+                                             punch.accuracyMeters, LS_SOURCE_GNSS, punch.trust,
+                                             punch.integrityFlags, punch.addressText.UTF8String, &raw);
     if (ok != 1) {
         return nil;
     }
