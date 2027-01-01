@@ -5,6 +5,11 @@
   const STORAGE_LOG = 'location_sdk_attendance_log_v1';
   const MAX_VISIBLE_RECORDS = 5;
   const ADDRESS_TIMEOUT_MS = 4000;
+  const ADDRESS_GRID_SCALE = 2000; // 0.0005 degree ~= 55 m grid
+  const ADDRESS_CACHE_TTL_MS = 30 * 60 * 1000;
+  const ADDRESS_FAILURE_RETRY_MS = 30 * 1000;
+  const ADDRESS_CACHE_MAX = 128;
+  const ADDRESS_MIN_INTERVAL_MS = 1100;
 
   const DEFAULT_SETTINGS = {
     officeName: 'Hefei HQ',
@@ -39,6 +44,9 @@
     mockLon: Number.isFinite(parseFloat(params.get('mockLon'))) ? parseFloat(params.get('mockLon')) : null,
     mockAccuracy: Number.isFinite(parseFloat(params.get('mockAccuracy'))) ? parseFloat(params.get('mockAccuracy')) : 5,
     mockAddress: params.get('mockAddress') || null,
+    addressCache: new Map(),
+    addressInFlight: new Map(),
+    addressNextAllowedMs: 0,
     mapBounds: { w: 0, h: 0 },
   };
 
@@ -275,7 +283,7 @@
     } else if (state.lastAddressResolved) {
       el.textContent = '定位地址：' + state.lastAddressText;
     } else {
-      el.textContent = '定位地址：坐标 ' + state.lastAddressText + '（未解析到街道地址）';
+      el.textContent = '定位地址：暂未解析到街道地址（坐标 ' + state.lastAddressText + '）';
     }
   }
 
@@ -481,6 +489,7 @@
     if (result === 'SUCCESS') return { kind: 'success', icon: '✓', label: '打卡成功' };
     if (result === 'OUTSIDE') return { kind: 'warning', icon: '!', label: '不在范围' };
     if (result === 'INVALID_MEASUREMENT') return { kind: 'danger', icon: '!', label: '定位无效' };
+    if (result === 'REJECTED_INTEGRITY') return { kind: 'danger', icon: '!', label: '环境风险' };
     return { kind: 'neutral', icon: 'i', label: result || 'UNKNOWN' };
   }
 
@@ -689,11 +698,38 @@
     return clean.join(hasCjk ? '' : ' ');
   }
 
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function throttleAddressNetwork() {
+    const now = Date.now();
+    if (now >= state.addressNextAllowedMs) {
+      state.addressNextAllowedMs = now + ADDRESS_MIN_INTERVAL_MS;
+      return;
+    }
+    const waitMs = state.addressNextAllowedMs - now;
+    state.addressNextAllowedMs = state.addressNextAllowedMs + ADDRESS_MIN_INTERVAL_MS;
+    await sleep(waitMs);
+  }
+
+  function addressGridKey(lat, lon) {
+    return Math.round(lat * ADDRESS_GRID_SCALE) + ':' + Math.round(lon * ADDRESS_GRID_SCALE);
+  }
+
+  function trimAddressCache() {
+    while (state.addressCache.size > ADDRESS_CACHE_MAX) {
+      const oldestKey = state.addressCache.keys().next().value;
+      state.addressCache.delete(oldestKey);
+    }
+  }
+
   async function resolveAddressNetwork(lat, lon) {
     try {
       const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' +
         lat.toFixed(6) + '&lon=' + lon.toFixed(6) +
         '&zoom=18&addressdetails=1&accept-language=zh-CN';
+      await throttleAddressNetwork();
       const json = await fetchJson(url, 1800);
       if (json && json.address) {
         const a = json.address;
@@ -712,6 +748,7 @@
     try {
       const url = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' +
         lat.toFixed(6) + '&longitude=' + lon.toFixed(6) + '&localityLanguage=zh';
+      await throttleAddressNetwork();
       const json = await fetchJson(url, 1800);
       const composed = joinAddressParts([
         json.principalSubdivision, json.city, json.locality,
@@ -728,7 +765,20 @@
       const mock = cleanAddress(state.mockAddress);
       return Promise.resolve({ address: mock, resolved: !!mock });
     }
-    return new Promise(function (resolve) {
+    const key = addressGridKey(lat, lon);
+    const now = Date.now();
+    const cached = state.addressCache.get(key);
+    if (cached) {
+      const age = now - cached.storedAtMs;
+      if (age <= ADDRESS_CACHE_TTL_MS && (cached.resolved || age <= ADDRESS_FAILURE_RETRY_MS)) {
+        return Promise.resolve({ address: cached.address, resolved: cached.resolved });
+      }
+      state.addressCache.delete(key);
+    }
+    if (state.addressInFlight.has(key)) {
+      return state.addressInFlight.get(key);
+    }
+    const pending = new Promise(function (resolve) {
       let finished = false;
       const finish = function (address, resolved) {
         if (finished) return;
@@ -743,7 +793,19 @@
       }).catch(function () {
         finish(null, false);
       });
+    }).then(function (result) {
+      const stored = {
+        address: result.address,
+        resolved: result.resolved,
+        storedAtMs: Date.now(),
+      };
+      state.addressCache.set(key, stored);
+      trimAddressCache();
+      state.addressInFlight.delete(key);
+      return result;
     });
+    state.addressInFlight.set(key, pending);
+    return pending;
   }
 
   async function punch() {
@@ -840,6 +902,10 @@
         setButtonState('failed', '定位无效');
         setPill('定位质量不足，未打卡成功');
         toast('定位精度不足，未打卡成功');
+      } else if (status === 'REJECTED_INTEGRITY') {
+        setButtonState('failed', '环境风险');
+        setPill('检测到风险环境，已拒绝打卡');
+        toast('设备环境异常，已拒绝打卡');
       } else {
         setButtonState('failed', '未打卡');
         setPill('打卡结果：' + status);
