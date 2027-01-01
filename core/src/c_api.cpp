@@ -57,11 +57,32 @@ location_sdk::EngineConfig make_engine_config(const ls_engine_config* config) {
   return cfg;
 }
 
+bool validate_engine_plugins(const location_sdk::EngineConfig& cfg) {
+  const location_sdk::AlgorithmRegistry& registry = location_sdk::AlgorithmRegistry::instance();
+  auto check = [&registry](location_sdk::AlgorithmCategory category, const std::string& name,
+                           const char* label) -> bool {
+    const std::string resolved = name.empty() ? registry.default_name(category) : name;
+    if (resolved.empty() || !registry.has(category, resolved)) {
+      set_last_error(std::string("unknown ") + label + " algorithm: " + resolved);
+      return false;
+    }
+    return true;
+  };
+  return check(location_sdk::AlgorithmCategory::kOutlier, cfg.outlier_algorithm, "outlier") &&
+         check(location_sdk::AlgorithmCategory::kFusion, cfg.fusion_algorithm, "fusion") &&
+         check(location_sdk::AlgorithmCategory::kFilter, cfg.filter_algorithm, "filter") &&
+         check(location_sdk::AlgorithmCategory::kPdr, cfg.pdr_algorithm, "pdr") &&
+         check(location_sdk::AlgorithmCategory::kGeofence, cfg.geofence_algorithm, "geofence");
+}
+
 ls_engine* create_engine(const ls_geo_point* origin, const location_sdk::EngineConfig& cfg) {
   if (origin == nullptr) {
     set_last_error("origin is null");
     return nullptr;
   }
+  // Validate before invoking the C++ constructor so the C ABI remains safe in
+  // Emscripten builds where C++ exceptions are disabled.
+  if (!validate_engine_plugins(cfg)) return nullptr;
   try {
     location_sdk::GeoPoint o{origin->latitude_deg, origin->longitude_deg, origin->altitude_m};
     return new ls_engine(o, cfg);
