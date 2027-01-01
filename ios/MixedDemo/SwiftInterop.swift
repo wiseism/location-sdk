@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(UIKit)
 import UIKit
+import SwiftUI
 #endif
 
 /// 混编方向 Swift -> Objective-C：

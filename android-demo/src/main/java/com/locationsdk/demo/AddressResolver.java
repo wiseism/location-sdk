@@ -38,7 +38,7 @@ final class AddressResolver {
 
     private static final int HTTP_TIMEOUT_MS = 1500;
     private static final int MAX_ADDRESS_CHARS = 160;
-    private static final long GRID_SCALE = 2000.0; // 0.0005 degree ~= 55 m grid
+    private static final double GRID_SCALE = 2000.0; // 0.0005 degree ~= 55 m grid
     private static final long CACHE_TTL_MS = 30L * 60L * 1000L;
     private static final long FAILURE_RETRY_MS = 30L * 1000L;
     private static final int CACHE_MAX_ENTRIES = 128;
