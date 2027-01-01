@@ -46,7 +46,7 @@ static const int LSIntegrityBlockingMask =
     int flags = LSIntegrityFlagOk;
 #if TARGET_OS_IPHONE
     if (@available(iOS 15.0, *)) {
-        CLSourceInformation *info = location.sourceInformation;
+        CLLocationSourceInformation *info = location.sourceInformation;
         if (info.isSimulatedBySoftware || info.isProducedByAccessory) {
             flags |= LSIntegrityFlagMockLocation;
         }
