@@ -109,10 +109,11 @@ struct AttendanceSmoke {
         let assessment = AttendanceIntegrityChecker.assess(location: nil)
         expect(assessment.flags == AttendanceIntegrityFlag.ok && assessment.trust == 1.0
                && assessment.label == "ok", "default integrity assessment wrong")
-        let lat = 31.8206
-        let keyNear = AttendanceAddressResolver.gridKey(latitude: lat, longitude: 117.2272)
-        let keyNear2 = AttendanceAddressResolver.gridKey(latitude: lat + 20.0 / 111319.49, longitude: 117.2272)
-        let keyFar = AttendanceAddressResolver.gridKey(latitude: lat + 200.0 / 111319.49, longitude: 117.2272)
+        let latStep = 55.0 / 111319.49
+        let centerLat = (floor(31.8206 / latStep) + 0.5) * latStep
+        let keyNear = AttendanceAddressResolver.gridKey(latitude: centerLat, longitude: 117.2272)
+        let keyNear2 = AttendanceAddressResolver.gridKey(latitude: centerLat + 20.0 / 111319.49, longitude: 117.2272)
+        let keyFar = AttendanceAddressResolver.gridKey(latitude: centerLat + 200.0 / 111319.49, longitude: 117.2272)
         expect(keyNear == keyNear2, "55 m grid should merge nearby points")
         expect(keyNear != keyFar, "55 m grid should separate far points")
         let placeholder = AttendanceAddressResolver.placeholder(
