@@ -57,6 +57,17 @@ std::string normalize_address_text(const std::string& text, const GeoPoint& poin
 
 }  // namespace
 
+const char* integrity_flag_name(std::uint32_t flags) {
+  if (flags & kIntegrityMockLocation) return "mock_location";
+  if (flags & kIntegrityVirtualLocationApp) return "virtual_location_app";
+  if (flags & kIntegrityRootedOrJailbroken) return "rooted_or_jailbroken";
+  if (flags & kIntegrityEmulator) return "emulator";
+  if (flags & kIntegrityDeveloperOptions) return "developer_options";
+  if (flags & kIntegrityUsbDebugging) return "usb_debugging";
+  if (flags != kIntegrityOk) return "unknown_integrity_flag";
+  return "ok";
+}
+
 std::string format_utc_iso8601(double timestamp_s) {
   if (!std::isfinite(timestamp_s)) {
     return "1970-01-01T00:00:00Z";
@@ -86,7 +97,8 @@ std::string format_attendance_record(const AttendanceResult& result) {
       << "\taddress=" << sanitize_field(result.address) << "\tresult=" << sanitize_field(result.status)
       << "\tdistance_m=" << std::fixed << std::setprecision(3) << result.distance_m
       << "\tradius_m=" << result.radius_m << "\toffice=" << sanitize_field(result.office_name)
-      << "\taccuracy_m=" << result.accuracy_m;
+      << "\taccuracy_m=" << result.accuracy_m
+      << "\tintegrity=" << sanitize_field(result.integrity.empty() ? "ok" : result.integrity);
   return out.str();
 }
 
@@ -122,6 +134,7 @@ AttendanceResult AttendanceService::check_in(const AttendancePunch& punch) const
   result.radius_m = config_.radius_m;
   result.accuracy_m = punch.horizontal_accuracy_m;
   result.office_name = config_.office_name;
+  result.integrity = integrity_flag_name(punch.integrity_flags);
   result.timestamp =
       punch.timestamp_text.empty() ? format_utc_iso8601(punch.timestamp_s) : punch.timestamp_text;
   result.address = normalize_address_text(punch.address_text, punch.position);
@@ -140,6 +153,19 @@ AttendanceResult AttendanceService::check_in(const AttendancePunch& punch) const
       !std::isfinite(punch.horizontal_accuracy_m) || !std::isfinite(punch.trust)) {
     result.status = "INVALID_REQUEST";
     result.reason = "invalid_user_or_position_or_accuracy";
+    return finalize();
+  }
+  const std::uint32_t blocking_flags = kIntegrityMockLocation | kIntegrityVirtualLocationApp |
+                                       kIntegrityRootedOrJailbroken | kIntegrityEmulator;
+  if ((punch.integrity_flags & blocking_flags) != kIntegrityOk) {
+    result.status = "REJECTED_INTEGRITY";
+    result.reason = result.integrity;
+    return finalize();
+  }
+  if (punch.trust < 0.5) {
+    result.status = "REJECTED_INTEGRITY";
+    result.reason = "untrusted_source";
+    result.integrity = "untrusted_source";
     return finalize();
   }
 

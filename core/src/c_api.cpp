@@ -211,6 +211,16 @@ int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, 
                            const char* user_id, const ls_geo_point* position, double timestamp_s,
                            const char* timestamp_text, double horizontal_accuracy_m, int source,
                            double trust, const char* address_text, ls_attendance_result* out) {
+  return ls_attendance_check_in_ex(office, office_name, radius_m, user_id, position, timestamp_s,
+                                   timestamp_text, horizontal_accuracy_m, source, trust,
+                                   LS_INTEGRITY_OK, address_text, out);
+}
+
+int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_name, double radius_m,
+                              const char* user_id, const ls_geo_point* position, double timestamp_s,
+                              const char* timestamp_text, double horizontal_accuracy_m, int source,
+                              double trust, int integrity_flags, const char* address_text,
+                              ls_attendance_result* out) {
   if (office == nullptr || position == nullptr || user_id == nullptr || out == nullptr) return 0;
   if (source < 0 || source > 6) return 0;
   try {
@@ -227,6 +237,7 @@ int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, 
     punch.horizontal_accuracy_m = horizontal_accuracy_m;
     punch.source = static_cast<location_sdk::PositionSource>(source);
     punch.trust = trust;
+    punch.integrity_flags = static_cast<std::uint32_t>(integrity_flags);
     punch.address_text = optional_cstr(address_text);
 
     const location_sdk::AttendanceService service(config);
@@ -245,6 +256,7 @@ int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, 
     out->latitude_deg = result.position.latitude_deg;
     out->longitude_deg = result.position.longitude_deg;
     out->altitude_m = result.position.altitude_m;
+    copy_cstr(out->integrity, result.integrity);
     copy_cstr(out->plain_text, result.plain_text);
     return 1;
   } catch (...) {

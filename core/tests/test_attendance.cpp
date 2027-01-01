@@ -168,6 +168,46 @@ TEST_CASE(attendance_plain_text_log_appends_records) {
   std::remove(path.c_str());
 }
 
+TEST_CASE(attendance_integrity_flags_reject_and_audit) {
+  const AttendanceConfig config = make_config(50.0);
+  const AttendanceService service(config);
+  AttendancePunch punch = make_punch(config, 10.0);
+  punch.integrity_flags = kIntegrityMockLocation;
+  const AttendanceResult mocked = service.check_in(punch);
+  CHECK(!mocked.success);
+  CHECK_EQ(mocked.status, std::string("REJECTED_INTEGRITY"));
+  CHECK_EQ(mocked.reason, std::string("mock_location"));
+  CHECK_EQ(mocked.integrity, std::string("mock_location"));
+  CHECK(contains(mocked.plain_text, "result=REJECTED_INTEGRITY"));
+  CHECK(contains(mocked.plain_text, "integrity=mock_location"));
+
+  punch.integrity_flags = kIntegrityVirtualLocationApp | kIntegrityRootedOrJailbroken;
+  const AttendanceResult both = service.check_in(punch);
+  CHECK_EQ(both.reason, std::string("virtual_location_app"));
+  CHECK(contains(both.plain_text, "integrity=virtual_location_app"));
+
+  punch.integrity_flags = kIntegrityOk;
+  punch.trust = 0.2;
+  const AttendanceResult low_trust = service.check_in(punch);
+  CHECK(!low_trust.success);
+  CHECK_EQ(low_trust.status, std::string("REJECTED_INTEGRITY"));
+  CHECK_EQ(low_trust.reason, std::string("untrusted_source"));
+
+  punch.trust = 1.0;
+  const AttendanceResult ok = service.check_in(punch);
+  CHECK(ok.success);
+  CHECK_EQ(ok.integrity, std::string("ok"));
+  CHECK(contains(ok.plain_text, "integrity=ok"));
+  CHECK_EQ(std::string(integrity_flag_name(kIntegrityUsbDebugging)), std::string("usb_debugging"));
+
+  // Developer options/USB debugging are audited (non-blocking) for developer devices.
+  punch.integrity_flags = kIntegrityDeveloperOptions | kIntegrityUsbDebugging;
+  const AttendanceResult audited = service.check_in(punch);
+  CHECK(audited.success);
+  CHECK_EQ(audited.integrity, std::string("developer_options"));
+  CHECK(contains(audited.plain_text, "integrity=developer_options"));
+}
+
 TEST_CASE(attendance_utc_timestamp_formatting) {
   CHECK_EQ(format_utc_iso8601(0.0), std::string("1970-01-01T00:00:00Z"));
   CHECK_EQ(format_utc_iso8601(86400.0), std::string("1970-01-02T00:00:00Z"));

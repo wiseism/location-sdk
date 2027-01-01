@@ -107,6 +107,17 @@ TEST_CASE(c_api_attendance_check_in) {
   CHECK_NEAR(result.distance_m, 10.0, 0.5);
   CHECK(std::strstr(result.plain_text, "result=SUCCESS") != nullptr);
   CHECK(std::strstr(result.plain_text, "address=安徽省合肥市蜀山区黄山路1号") != nullptr);
+  CHECK(std::strstr(result.plain_text, "integrity=ok") != nullptr);
+
+  CHECK_EQ(ls_attendance_check_in_ex(&office, "Hefei HQ", 50.0, "U1001", &inside, 1700000002.0, "", 5.0,
+                                     LS_SOURCE_GNSS, 1.0, LS_INTEGRITY_MOCK_LOCATION,
+                                     "安徽省合肥市蜀山区黄山路1号", &result),
+           1);
+  CHECK_EQ(result.success, 0);
+  CHECK_EQ(std::string(result.status), std::string("REJECTED_INTEGRITY"));
+  CHECK_EQ(std::string(result.reason), std::string("mock_location"));
+  CHECK_EQ(std::string(result.integrity), std::string("mock_location"));
+  CHECK(std::strstr(result.plain_text, "integrity=mock_location") != nullptr);
 
   const ls_geo_point outside{31.85, 117.36, 30.0};
   CHECK_EQ(ls_attendance_check_in(&office, "Hefei HQ", 50.0, "U1001", &outside, 1700000001.0, "",

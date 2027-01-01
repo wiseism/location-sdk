@@ -656,7 +656,7 @@ public class MainActivity extends Activity {
             } else if (lastAddressResolved) {
                 currentAddressView.setText("定位地址：" + lastAddressText);
             } else {
-                currentAddressView.setText("定位地址：坐标 " + lastAddressText + "（未解析到街道地址）");
+                currentAddressView.setText("定位地址：暂未解析到街道地址（坐标 " + lastAddressText + "）");
             }
         }
 
@@ -1002,13 +1002,14 @@ public class MainActivity extends Activity {
             source = 2;
         }
         double altitude = location.hasAltitude() ? location.getAltitude() : 0.0;
+        int integrityFlags = IntegrityChecker.inspect(this, location).flags;
 
         String record;
         try {
             record = AttendanceNative.nativeCheckIn(
                     officeLat, officeLon, officeAlt, radius, officeName, userId,
                     location.getLatitude(), location.getLongitude(), altitude,
-                    timestampS, timestampText, accuracy, source, 1.0,
+                    timestampS, timestampText, accuracy, source, 1.0, integrityFlags,
                     lastAddressResolved ? lastAddressText : "");
         } catch (Throwable t) {
             punchButton.setState(PunchButtonView.State.FAILED, "调用失败");
@@ -1047,6 +1048,11 @@ public class MainActivity extends Activity {
             punchButton.setState(PunchButtonView.State.FAILED, "定位无效");
             setPill("定位质量不足，未打卡成功");
             toast("定位精度不足，未打卡成功");
+        } else if ("REJECTED_INTEGRITY".equals(status)) {
+            String reason = valueOrDefault(fields.get("integrity"), "untrusted_environment");
+            punchButton.setState(PunchButtonView.State.FAILED, "环境风险");
+            setPill("检测到风险环境（" + reason + "），已拒绝打卡");
+            toast("设备环境异常，已拒绝打卡：" + reason);
         } else {
             punchButton.setState(PunchButtonView.State.FAILED, "未打卡");
             setPill("打卡结果：" + status);
@@ -1169,6 +1175,10 @@ public class MainActivity extends Activity {
             accentColor = UiKit.COLOR_DANGER;
             icon = "!";
             statusLabel = "定位无效";
+        } else if ("REJECTED_INTEGRITY".equals(result)) {
+            accentColor = UiKit.COLOR_DANGER;
+            icon = "!";
+            statusLabel = "环境风险";
         } else {
             accentColor = UiKit.COLOR_TEXT_SECONDARY;
             icon = "i";

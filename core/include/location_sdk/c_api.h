@@ -121,10 +121,21 @@ int ls_engine_ingest_imu(ls_engine* engine, double timestamp_s, double ax, doubl
 /// Drain queued geofence events. Returns number of events written (0..max_events).
 int ls_engine_poll_geofence_events(ls_engine* engine, ls_geofence_event* out_events, int max_events);
 
+/// Attendance integrity flags (mirrors location_sdk::AttendanceIntegrityFlag).
+enum ls_attendance_integrity_flag {
+  LS_INTEGRITY_OK = 0,
+  LS_INTEGRITY_MOCK_LOCATION = 1 << 0,
+  LS_INTEGRITY_DEVELOPER_OPTIONS = 1 << 1,
+  LS_INTEGRITY_USB_DEBUGGING = 1 << 2,
+  LS_INTEGRITY_EMULATOR = 1 << 3,
+  LS_INTEGRITY_ROOTED_OR_JAILBROKEN = 1 << 4,
+  LS_INTEGRITY_VIRTUAL_LOCATION_APP = 1 << 5
+};
+
 /// Attendance check-in result (mirrors location_sdk::AttendanceResult).
 typedef struct ls_attendance_result {
   int success;
-  char status[32];       ///< SUCCESS / OUTSIDE / INVALID_MEASUREMENT / INVALID_REQUEST / INVALID_CONFIG
+  char status[32];       ///< SUCCESS / OUTSIDE / REJECTED_INTEGRITY / INVALID_MEASUREMENT / INVALID_REQUEST / INVALID_CONFIG
   char reason[64];
   char user_id[64];
   char timestamp[64];
@@ -136,6 +147,7 @@ typedef struct ls_attendance_result {
   double latitude_deg;
   double longitude_deg;
   double altitude_m;
+  char integrity[64];    ///< "ok" or first flagged integrity issue
   char plain_text[1024]; ///< Tab-separated attendance record without trailing newline
 } ls_attendance_result;
 
@@ -147,6 +159,14 @@ int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, 
                            const char* user_id, const ls_geo_point* position, double timestamp_s,
                            const char* timestamp_text, double horizontal_accuracy_m, int source,
                            double trust, const char* address_text, ls_attendance_result* out);
+
+/// Extended check-in accepting `integrity_flags` bitmask (ls_attendance_integrity_flag).
+/// Non-zero flags return status REJECTED_INTEGRITY and record integrity=<flag>.
+int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_name, double radius_m,
+                              const char* user_id, const ls_geo_point* position, double timestamp_s,
+                              const char* timestamp_text, double horizontal_accuracy_m, int source,
+                              double trust, int integrity_flags, const char* address_text,
+                              ls_attendance_result* out);
 
 #ifdef __cplusplus
 }

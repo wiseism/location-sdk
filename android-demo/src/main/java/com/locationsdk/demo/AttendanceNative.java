@@ -23,5 +23,6 @@ final class AttendanceNative {
             double accuracyM,
             int source,
             double trust,
+            int integrityFlags,
             String addressText);
 }

@@ -20,6 +20,22 @@ struct AttendanceConfig {
   std::string office_name;  ///< Optional human-readable office label.
 };
 
+/// Device integrity flags reported by the client. Non-zero flags cause
+/// AttendanceService to reject the punch with status REJECTED_INTEGRITY and
+/// the first flag name as reason; the record still includes the audit field.
+enum AttendanceIntegrityFlag : std::uint32_t {
+  kIntegrityOk = 0u,
+  kIntegrityMockLocation = 1u << 0,
+  kIntegrityDeveloperOptions = 1u << 1,
+  kIntegrityUsbDebugging = 1u << 2,
+  kIntegrityEmulator = 1u << 3,
+  kIntegrityRootedOrJailbroken = 1u << 4,
+  kIntegrityVirtualLocationApp = 1u << 5
+};
+
+/// Returns the first set integrity flag name (e.g. "mock_location"), or "ok".
+const char* integrity_flag_name(std::uint32_t flags);
+
 /// One check-in request passed to AttendanceService.
 struct AttendancePunch {
   std::string user_id;            ///< User identifier (required, non-blank).
@@ -29,6 +45,7 @@ struct AttendancePunch {
   double horizontal_accuracy_m = 10.0;
   PositionSource source = PositionSource::kGnss;
   double trust = 1.0;
+  std::uint32_t integrity_flags = kIntegrityOk;  ///< Client device integrity flags.
   std::string address_text;  ///< Optional reverse-geocoded address; coordinate text used when blank.
 };
 
@@ -44,6 +61,7 @@ struct AttendanceResult {
   double radius_m = 0.0;
   double accuracy_m = 0.0;
   GeoPoint position;
+  std::string integrity;  ///< "ok" or first integrity flag (e.g. "mock_location").
   std::string plain_text;  ///< One-line plain-text record, no trailing newline.
 };
 
