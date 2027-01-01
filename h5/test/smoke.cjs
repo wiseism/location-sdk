@@ -12,7 +12,49 @@ async function main() {
   const createLocationSdkModule = require(path.resolve(modulePath));
   const mod = await createLocationSdkModule();
 
-  assert.strictEqual(mod.sdkVersion(), '0.1.0');
+  assert.strictEqual(mod.sdkVersion(), '0.2.0');
+
+  // Algorithm registry discovery and runtime plugin selection.
+  const catalog = mod.algorithmCatalog();
+  assert.ok(catalog.size() >= 10, `catalog size=${catalog.size()}`);
+  const names = new Set();
+  let defaultFilter = null;
+  for (let i = 0; i < catalog.size(); i += 1) {
+    const info = catalog.get(i);
+    names.add(info.name);
+    if (info.category === 2 && info.name === 'kalman_cv' && info.isDefault) defaultFilter = info;
+  }
+  catalog.delete();
+  assert.ok(names.has('hampel_speed_gate'), 'catalog missing hampel_speed_gate');
+  assert.ok(names.has('kalman_cv_fixed_q'), 'catalog missing kalman_cv_fixed_q');
+  assert.ok(names.has('instant_geofence'), 'catalog missing instant_geofence');
+  assert.ok(defaultFilter, 'catalog missing default filter kalman_cv');
+
+  const defaults = mod.defaultPlugins();
+  assert.strictEqual(defaults.outlier, 'hampel_speed_gate');
+  assert.strictEqual(defaults.fusion, 'weighted_irls');
+  assert.strictEqual(defaults.filter, 'kalman_cv');
+  assert.strictEqual(defaults.pdr, 'weinberg_pdr');
+  assert.strictEqual(defaults.geofence, 'hysteresis_sdf');
+
+  const pluginEngine = new mod.Engine(
+    31.8206, 117.2272, 30.0,
+    'speed_gate', 'weighted_mean', 'kalman_cv_fixed_q', 'fixed_stride_pdr', 'instant_geofence');
+  assert.strictEqual(pluginEngine.valid(), true);
+  const active = pluginEngine.activePlugins();
+  assert.strictEqual(active.outlier, 'speed_gate');
+  assert.strictEqual(active.fusion, 'weighted_mean');
+  assert.strictEqual(active.filter, 'kalman_cv_fixed_q');
+  assert.strictEqual(active.pdr, 'fixed_stride_pdr');
+  assert.strictEqual(active.geofence, 'instant_geofence');
+  assert.strictEqual(pluginEngine.ingest(0.0, 31.8206, 117.2272, 30.0, 5.0, 1, 1.0).accepted, true);
+  pluginEngine.delete();
+
+  const badEngine = new mod.Engine(
+    31.8206, 117.2272, 30.0, 'no_such_plugin', '', '', '', '');
+  assert.strictEqual(badEngine.valid(), false);
+  assert.ok(mod.lastError().includes('no_such_plugin'), `lastError=${mod.lastError()}`);
+  badEngine.delete();
 
   const engine = new mod.Engine(31.8206, 117.2272, 30.0);
   assert.strictEqual(engine.geofenceState('missing'), -1);

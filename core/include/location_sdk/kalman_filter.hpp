@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/detail/matrix.hpp"
 #include "location_sdk/types.hpp"
 
@@ -29,58 +30,87 @@ struct KalmanConfig {
   std::size_t max_history = 2000;
 };
 
-class KalmanFilter2D {
+enum class FilterUpdateResult {
+  kAccepted,
+  kRejectedGate,
+  kNotInitialized,
+};
+
+struct FilterSmoothedEstimate {
+  math::Vec<4> state{};
+  math::Mat<4, 4> covariance{};
+};
+
+/// Pluggable motion-filter interface.
+class FilterAlgorithm : public Algorithm {
  public:
   using State = math::Vec<4>;
   using Covariance = math::Mat<4, 4>;
   using Measurement = Vec2;
   using MeasurementCovariance = math::Mat<2, 2>;
+  using UpdateResult = FilterUpdateResult;
+  using SmoothedEstimate = FilterSmoothedEstimate;
 
-  enum class UpdateResult {
-    kAccepted,
-    kRejectedGate,
-    kNotInitialized,
-  };
+  AlgorithmCategory category() const noexcept override { return AlgorithmCategory::kFilter; }
+  virtual void initialize(const Vec2& position_m, const MeasurementCovariance& position_cov,
+                          const Vec2& velocity_mps = Vec2{0.0, 0.0}) noexcept = 0;
+  virtual void initialize_with_accuracy(const Vec2& position_m, double horizontal_accuracy_m) noexcept = 0;
+  virtual bool initialized() const noexcept = 0;
+  virtual void predict(double dt_s) noexcept = 0;
+  virtual UpdateResult update(const Vec2& measurement_m, const MeasurementCovariance& measurement_cov) noexcept = 0;
+  virtual const State& state() const noexcept = 0;
+  virtual const Covariance& covariance() const noexcept = 0;
+  virtual Vec2 position() const noexcept = 0;
+  virtual Vec2 velocity() const noexcept = 0;
+  virtual double position_sigma_m() const noexcept = 0;
+  virtual double last_nis() const noexcept = 0;
+  virtual std::vector<SmoothedEstimate> smooth() const = 0;
+};
 
-  struct SmoothedEstimate {
-    State state{};
-    Covariance covariance{};
-  };
+class KalmanFilter2D : public FilterAlgorithm {
+ public:
+  using State = FilterAlgorithm::State;
+  using Covariance = FilterAlgorithm::Covariance;
+  using Measurement = FilterAlgorithm::Measurement;
+  using MeasurementCovariance = FilterAlgorithm::MeasurementCovariance;
+  using UpdateResult = FilterUpdateResult;
+  using SmoothedEstimate = FilterSmoothedEstimate;
 
   explicit KalmanFilter2D(const KalmanConfig& config = KalmanConfig{});
 
-  void reset() noexcept;
+  const char* name() const noexcept override { return algorithm_names::kFilterDefault; }
+  void reset() noexcept override;
 
   /// Initialize with explicit state uncertainty (velocity defaults to zero).
   void initialize(const Vec2& position_m, const MeasurementCovariance& position_cov,
-                  const Vec2& velocity_mps = Vec2{0.0, 0.0}) noexcept;
+                  const Vec2& velocity_mps = Vec2{0.0, 0.0}) noexcept override;
 
   /// Convenience: initialize using a source accuracy (1-sigma meters) and default velocity sigma.
-  void initialize_with_accuracy(const Vec2& position_m, double horizontal_accuracy_m) noexcept;
+  void initialize_with_accuracy(const Vec2& position_m, double horizontal_accuracy_m) noexcept override;
 
-  bool initialized() const noexcept { return initialized_; }
+  bool initialized() const noexcept override { return initialized_; }
 
   /// Time update. Non-positive dt is ignored.
-  void predict(double dt_s) noexcept;
+  void predict(double dt_s) noexcept override;
 
   /// Measurement update with Mahalanobis / NIS gating and Joseph-form covariance update.
-  UpdateResult update(const Vec2& measurement_m, const MeasurementCovariance& measurement_cov) noexcept;
+  UpdateResult update(const Vec2& measurement_m, const MeasurementCovariance& measurement_cov) noexcept override;
 
-  const State& state() const noexcept { return x_; }
-  const Covariance& covariance() const noexcept { return P_; }
+  const State& state() const noexcept override { return x_; }
+  const Covariance& covariance() const noexcept override { return P_; }
 
-  Vec2 position() const noexcept { return Vec2{x_[0], x_[1]}; }
-  Vec2 velocity() const noexcept { return Vec2{x_[2], x_[3]}; }
+  Vec2 position() const noexcept override { return Vec2{x_[0], x_[1]}; }
+  Vec2 velocity() const noexcept override { return Vec2{x_[2], x_[3]}; }
 
   /// 1-sigma horizontal position uncertainty derived from trace of position block.
-  double position_sigma_m() const noexcept;
+  double position_sigma_m() const noexcept override;
 
-  double last_nis() const noexcept { return last_nis_; }
+  double last_nis() const noexcept override { return last_nis_; }
   double adaptive_q_scale() const noexcept { return q_scale_; }
   double last_dt_s() const noexcept { return last_dt_s_; }
 
   /// Rauch-Tung-Striebel fixed-interval smoother over recorded filter history.
-  std::vector<SmoothedEstimate> smooth() const;
+  std::vector<SmoothedEstimate> smooth() const override;
 
   void clear_history() noexcept { history_.clear(); }
   std::size_t history_size() const noexcept { return history_.size(); }

@@ -4,15 +4,26 @@
 
 所有跨语言绑定只依赖此头文件（纯 C99 结构体 + 不透明句柄）。
 
-### 生命周期
+### 生命周期与插件
 
 | 函数 | 说明 |
 |---|---|
-| `const char* ls_version(void)` | 返回版本字符串，如 `"0.1.0"` |
-| `ls_engine* ls_engine_create(const ls_geo_point* origin)` | 以 `origin` 为局部 ENU 原点创建引擎；失败返回 `NULL` |
+| `const char* ls_version(void)` | 返回版本字符串，如 `"0.2.0"` |
+| `const char* ls_last_error(void)` | 返回线程局部最近一次失败原因，成功创建后清空 |
+| `int ls_algorithm_count(void)` | 已注册算法总数（五类合计） |
+| `int ls_algorithm_list(ls_algorithm_info* out, int max_count)` | 写入算法描述符，返回写入条数 |
+| `int ls_algorithm_exists(int category, const char* name)` | 类别（`LS_ALGORITHM_*` 0~4）下是否存在该名称 |
+| `const char* ls_algorithm_default_name(int category)` | 该类别默认算法名（线程局部缓冲，无效类别返回 `NULL`） |
+| `ls_engine* ls_engine_create(const ls_geo_point* origin)` | 以 `origin` 为局部 ENU 原点创建引擎（默认插件）；失败返回 `NULL` |
 | `ls_engine* ls_engine_create_with_config(const ls_geo_point* origin, const ls_engine_config* config)` | 带配置创建；`fusion_window_s<=0` 取默认 0.75、`gnss_gap_pdr_after_s<=0` 取默认 3.0 |
+| `ls_engine* ls_engine_create_with_plugin_names(origin, config, outlier, fusion, filter, pdr, geofence)` | 按名称选择五类插件；`NULL`/空字符串用默认，未知名称返回 `NULL` 并设置 `ls_last_error()` |
+| `int ls_engine_plugin_name(const ls_engine* engine, int category, char* out, int out_size)` | 查询引擎当前生效的插件名；成功 1，失败 0 |
 | `void ls_engine_destroy(ls_engine*)` | 销毁，允许传 `NULL` |
-| `void ls_engine_reset(ls_engine*)` | 清空滤波/融合/PDR/围栏状态 |
+| `void ls_engine_reset(ls_engine*)` | 调用当前插件的 `reset()`，清空滤波/融合/PDR/围栏状态 |
+
+`ls_algorithm_info`：`int category; char name[48]; char description[160]; int is_default;`。
+`category` 取值：`LS_ALGORITHM_OUTLIER=0, FUSION=1, FILTER=2, PDR=3, GEOFENCE=4`。
+内置算法名与扩展方式详见 [plugins.md](plugins.md)。
 
 ### 电子围栏
 
@@ -56,12 +67,20 @@ signed_distance_m, inside_probability, inside_duration_ms`。
 ## 2. C++ API
 
 `location_sdk::LocationEngine`（`location_engine.hpp`）提供与 C ABI 等价但更完整的
-C++ 接口（含 `ingest(NmeaSentence)`、`ingestImu`、RTS 平滑、直接访问各算法模块）。
+C++ 接口（含 `ingest(NmeaSentence)`、`ingestImu`、RTS 平滑、直接访问各算法插件接口）。
+`EngineConfig` 新增五个插件名字段（`outlier_algorithm` / `fusion_algorithm` /
+`filter_algorithm` / `pdr_algorithm` / `geofence_algorithm`），空字符串取默认，
+未知名称构造函数抛 `std::invalid_argument`。C++ 宿主可用
+`AlgorithmRegistry::instance().register_*()` 注册自定义插件。
 C++ 类不跨 ABI 边界，仅限 C++ 宿主直接链接 `location_sdk::location_sdk` 使用。
 
 ## 3. Android（Kotlin）
 
-`com.locationsdk.LocationEngine(originLat, originLon, originAlt)`：
+`com.locationsdk.LocationEngine(originLat, originLon, originAlt=0.0, plugins=EnginePlugins.default)`：
+
+- `val activePlugins: EnginePlugins`（当前生效插件名）
+- `LocationEngine.availableAlgorithms(): List<AlgorithmInfo>`（目录发现）
+- 旧构造 `LocationEngine(lat, lon)` 仍使用默认插件；未知插件名抛 `IllegalArgumentException`，消息含 `ls_last_error()`
 
 - `addCircleFence(id, centerEastM, centerNorthM, radiusM, minDwellMs=0, exitGraceMs=0, enterMarginM=0.0, exitMarginM=0.0): Boolean`
 - `addPolygonFence(id, coordinates: DoubleArray, ...): Boolean`（`[x0,y0,x1,y1,...]`）
@@ -72,11 +91,16 @@ C++ 类不跨 ABI 边界，仅限 C++ 宿主直接链接 `location_sdk::location
 
 JNI 符号位于 `NativeEngine`，库名 `location_sdk_jni`；不保留全局引用，线程安全由调用方保证。
 
-## 4. iOS（Swift）
+## 4. iOS（Swift / Objective-C）
 
-`LocationEngine(origin: GeoOrigin)`（`ios/LocationSDK/LocationSDK.swift`），方法
-`addCircleFence`、`ingest(...) -> LocationEstimate?`、`pollEvents(maxEvents:) -> [GeofenceEvent]`；
+Swift `LocationEngine(origin: GeoOrigin, plugins: EnginePlugins = .default)`：
+`activePlugins() -> EnginePlugins?`、`isValid`、`LocationEngine.availableAlgorithms() -> [AlgorithmInfo]`，
+以及 `addCircleFence`、`ingest(...) -> LocationEstimate?`、`pollEvents(maxEvents:) -> [GeofenceEvent]`；
 模块通过 `CLocationSDK` modulemap 暴露 `c_api.h`。
+
+纯 Objective-C 见 `ios/ObjectiveCDemo/LSLocationEngine.h`：`LSLocationEnginePlugins`、
+`LSLocationEngine initWithOrigin:plugins:`、`activePlugins`、`isValid`、`creationError`、
+`+availableAlgorithms`；未知插件创建出 `isValid == NO` 的实例。
 
 ## 5. H5 / Web
 
@@ -84,15 +108,21 @@ JNI 符号位于 `NativeEngine`，库名 `location_sdk_jni`；不保留全局引
 
 ```ts
 const mod = await loadLocationSdk('/wasm/location_sdk.js');
-const client = new LocationClient(mod, 31.8206, 117.2272, 30);
+const client = new LocationClient(mod, 31.8206, 117.2272, 30, {
+  filter: 'kalman_cv_fixed_q',
+  geofence: 'instant_geofence',
+});
 client.addCircleFence('office', 0, 0, 50);
 const est = client.ingest(ts, lat, lon, alt, 5.0, 1);
 const events = client.pollEvents();
+console.log(client.isValid, client.activePlugins);
+const catalog = LocationClient.availableAlgorithms(mod);
 client.close();
 ```
 
 WASM 模块由 `emcmake cmake -S h5 -B build-h5 && cmake --build build-h5` 生成，导出
-`createLocationSdkModule`，embind 类 `Engine` 与 `sdkVersion()`。
+`createLocationSdkModule`，embind 类 `Engine`（3 参数默认插件 / 8 参数插件选择）、
+`sdkVersion()`、`lastError()`、`algorithmCatalog()`、`defaultPlugins()`。
 
 ## 6. Python 参考实现
 

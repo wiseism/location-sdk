@@ -59,3 +59,14 @@ if let est = engine.ingest(timestamp: Date().timeIntervalSince1970,
 
 两者都在 `.github/workflows/ios.yml` 中做 iOS SDK 级类型检查，并在 macOS host
 运行打卡 smoke tests（`ios_objc_attendance_report.json`、`ios_mixed_attendance_report.json`）。
+
+## 可插拔算法（v0.2.0）
+
+- Swift：`LocationEngine(origin:plugins:)` + `EnginePlugins`，`engine.activePlugins()`、
+  `engine.isValid`、`LocationEngine.availableAlgorithms()`；未知插件返回无效引擎而非崩溃。
+- Objective-C：`ios/ObjectiveCDemo/LSLocationEngine.h` 提供 `LSLocationEnginePlugins`、
+  `LSLocationEngine`、`LSAlgorithmInfo`，支持 `availableAlgorithms`、`activePlugins`、
+  `isValid` 与 `creationError`。
+- `ios.yml` 在 Swift/ObjC smoke 中验证算法目录、五类插件切换、当前插件查询与未知插件拒绝。
+
+详见 [../docs/plugins.md](../docs/plugins.md)。

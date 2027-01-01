@@ -1,4 +1,20 @@
-# README
+# Location SDK
+
+面向“智慧薪酬系统打卡定位”场景的全平台可插拔定位 SDK（v0.2.0）。
+
+**核心特性**：C++17 核心算法只在 `core/` 实现一次；Android（Kotlin + JNI）、
+iOS（Swift / Objective-C）、H5（TypeScript + WASM/embind）通过稳定 C ABI 复用。
+异常点门控、多源融合、卡尔曼滤波、PDR、电子围栏五类算法均为可插拔插件：
+构造引擎时按名称选择，运行时支持算法目录发现、当前插件查询与 C++ 自定义插件注册；
+不传名时自动使用默认实现，保持旧接口与数值结果兼容。
+
+- 插件架构与各端示例：[docs/plugins.md](docs/plugins.md)
+- 架构说明：[docs/architecture.md](docs/architecture.md)
+- 接口文档：[docs/api.md](docs/api.md)
+- 算法说明：[docs/algorithms.md](docs/algorithms.md)
+- 考勤打卡：[docs/attendance.md](docs/attendance.md)
+
+---
 
 必看：不考虑成本，对标国内外最先进水平，写代码工程，完善数据，不考虑商业授权，我这个是个人项目，不商用，考虑可行性，获取软件系统性能数据
 

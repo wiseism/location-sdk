@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "location_sdk/attendance.hpp"
@@ -38,6 +39,21 @@ struct EventJs {
   double inside_duration_ms = 0.0;
 };
 
+struct AlgorithmInfoJs {
+  int category = 0;
+  std::string name;
+  std::string summary;
+  bool is_default = false;
+};
+
+struct EnginePluginsJs {
+  std::string outlier;
+  std::string fusion;
+  std::string filter;
+  std::string pdr;
+  std::string geofence;
+};
+
 EstimateJs convert_estimate(const ls_estimate& est) {
   EstimateJs out;
   out.valid = est.valid != 0;
@@ -57,11 +73,38 @@ EstimateJs convert_estimate(const ls_estimate& est) {
 
 class Engine {
  public:
-  Engine(double lat, double lon, double alt) {
+  Engine(double lat, double lon, double alt)
+      : Engine(lat, lon, alt, std::string(), std::string(), std::string(), std::string(), std::string()) {}
+
+  Engine(double lat, double lon, double alt, const std::string& outlier, const std::string& fusion,
+         const std::string& filter, const std::string& pdr, const std::string& geofence) {
     const ls_geo_point origin{lat, lon, alt};
-    engine_ = ls_engine_create(&origin);
+    engine_ = ls_engine_create_with_plugin_names(
+        &origin, nullptr, outlier.empty() ? nullptr : outlier.c_str(),
+        fusion.empty() ? nullptr : fusion.c_str(), filter.empty() ? nullptr : filter.c_str(),
+        pdr.empty() ? nullptr : pdr.c_str(), geofence.empty() ? nullptr : geofence.c_str());
   }
   ~Engine() { ls_engine_destroy(engine_); }
+
+  bool valid() const { return engine_ != nullptr; }
+
+  EnginePluginsJs activePlugins() const {
+    EnginePluginsJs out;
+    if (engine_ == nullptr) return out;
+    auto read_name = [this](int category) {
+      char buffer[64] = {0};
+      if (!ls_engine_plugin_name(engine_, category, buffer, static_cast<int>(sizeof(buffer)))) {
+        return std::string();
+      }
+      return std::string(buffer);
+    };
+    out.outlier = read_name(LS_ALGORITHM_OUTLIER);
+    out.fusion = read_name(LS_ALGORITHM_FUSION);
+    out.filter = read_name(LS_ALGORITHM_FILTER);
+    out.pdr = read_name(LS_ALGORITHM_PDR);
+    out.geofence = read_name(LS_ALGORITHM_GEOFENCE);
+    return out;
+  }
 
   bool addCircleFence(const std::string& id, double cx, double cy, double radius, double min_dwell_ms,
                       double exit_grace_ms, double enter_margin_m, double exit_margin_m) {
@@ -132,6 +175,41 @@ class Engine {
 
 std::string sdkVersion() { return ls_version(); }
 
+std::string lastError() { return ls_last_error(); }
+
+std::vector<AlgorithmInfoJs> algorithmCatalog() {
+  std::vector<AlgorithmInfoJs> out;
+  const int count = ls_algorithm_count();
+  if (count <= 0) return out;
+  std::vector<ls_algorithm_info> infos(static_cast<std::size_t>(count));
+  const int written = ls_algorithm_list(infos.data(), count);
+  out.reserve(static_cast<std::size_t>(written));
+  for (int i = 0; i < written; ++i) {
+    const ls_algorithm_info& info = infos[static_cast<std::size_t>(i)];
+    AlgorithmInfoJs js;
+    js.category = info.category;
+    js.name = info.name;
+    js.summary = info.description;
+    js.is_default = info.is_default != 0;
+    out.push_back(std::move(js));
+  }
+  return out;
+}
+
+EnginePluginsJs defaultPlugins() {
+  EnginePluginsJs out;
+  auto read_default = [](int category) {
+    const char* name = ls_algorithm_default_name(category);
+    return name == nullptr ? std::string() : std::string(name);
+  };
+  out.outlier = read_default(LS_ALGORITHM_OUTLIER);
+  out.fusion = read_default(LS_ALGORITHM_FUSION);
+  out.filter = read_default(LS_ALGORITHM_FILTER);
+  out.pdr = read_default(LS_ALGORITHM_PDR);
+  out.geofence = read_default(LS_ALGORITHM_GEOFENCE);
+  return out;
+}
+
 std::string attendanceCheckIn(double office_lat, double office_lon, double office_alt,
                               double radius_m, const std::string& office_name,
                               const std::string& user_id, double lat, double lon, double alt,
@@ -189,14 +267,33 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .field("signedDistanceM", &EventJs::signed_distance_m)
       .field("insideProbability", &EventJs::inside_probability)
       .field("insideDurationMs", &EventJs::inside_duration_ms);
+  value_object<AlgorithmInfoJs>("AlgorithmInfo")
+      .field("category", &AlgorithmInfoJs::category)
+      .field("name", &AlgorithmInfoJs::name)
+      .field("summary", &AlgorithmInfoJs::summary)
+      .field("isDefault", &AlgorithmInfoJs::is_default);
+  value_object<EnginePluginsJs>("EnginePlugins")
+      .field("outlier", &EnginePluginsJs::outlier)
+      .field("fusion", &EnginePluginsJs::fusion)
+      .field("filter", &EnginePluginsJs::filter)
+      .field("pdr", &EnginePluginsJs::pdr)
+      .field("geofence", &EnginePluginsJs::geofence);
   register_vector<EventJs>("GeofenceEventList");
+  register_vector<AlgorithmInfoJs>("AlgorithmInfoList");
   class_<Engine>("Engine")
       .constructor<double, double, double>()
+      .constructor<double, double, double, const std::string&, const std::string&,
+                   const std::string&, const std::string&, const std::string&>()
+      .function("valid", &Engine::valid)
+      .function("activePlugins", &Engine::activePlugins)
       .function("addCircleFence", &Engine::addCircleFence)
       .function("addPolygonFence", &Engine::addPolygonFence)
       .function("geofenceState", &Engine::geofenceState)
       .function("ingest", &Engine::ingest)
       .function("pollEvents", &Engine::pollEvents);
   function("sdkVersion", &sdkVersion);
+  function("lastError", &lastError);
+  function("algorithmCatalog", &algorithmCatalog);
+  function("defaultPlugins", &defaultPlugins);
   function("attendanceCheckIn", &attendanceCheckIn);
 }

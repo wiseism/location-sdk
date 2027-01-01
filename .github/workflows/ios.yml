@@ -70,6 +70,7 @@ jobs:
             ios/ObjectiveCDemo/AttendanceService.m \
             ios/ObjectiveCDemo/LSIntegrityChecker.m \
             ios/ObjectiveCDemo/LSAddressResolver.m \
+            ios/ObjectiveCDemo/LSLocationEngine.m \
             ios/ObjectiveCDemo/AttendanceLogStore.m \
             ios/ObjectiveCDemo/AttendanceMiniMapView.m \
             ios/ObjectiveCDemo/AttendancePunchButton.m; do
@@ -167,6 +168,8 @@ jobs:
             -Icore/include -Iios/ObjectiveCDemo -o build-objc/AttendanceService.o
           xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/LSIntegrityChecker.m \
             -Iios/ObjectiveCDemo -o build-objc/LSIntegrityChecker.o
+          xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/LSLocationEngine.m \
+            -Icore/include -Iios/ObjectiveCDemo -o build-objc/LSLocationEngine.o
           xcrun clang -fobjc-arc -c ios/ObjectiveCDemo/AttendanceLogStore.m \
             -Iios/ObjectiveCDemo -o build-objc/AttendanceLogStore.o
           xcrun clang -fobjc-arc -c ios/test/ObjCAttendanceSmoke.m \
@@ -174,6 +177,7 @@ jobs:
           xcrun clang -fobjc-arc \
             build-objc/AttendanceService.o \
             build-objc/LSIntegrityChecker.o \
+            build-objc/LSLocationEngine.o \
             build-objc/AttendanceLogStore.o \
             build-objc/ObjCAttendanceSmoke.o \
             "$LIB" -lc++ -framework Foundation -framework CoreLocation \

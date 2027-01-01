@@ -11,16 +11,44 @@
 
 ```
 location-sdk/
-├── core/       C/C++ 核心定位引擎（算法 + 融合 + 滤波 + C ABI）
-├── android/    Android 绑定层（Kotlin + JNI）
-├── ios/        iOS 绑定层（Swift + C 接口）
-├── h5/         H5/Web 绑定（TypeScript + WASM/embind）
+├── core/       C/C++ 核心定位引擎（算法 + 融合 + 滤波 + 插件注册表 + C ABI）
+├── android/    Android 绑定层（Kotlin + JNI，暴露插件选择/目录查询）
+├── ios/        iOS 绑定层（Swift + Objective-C 薄封装 + C 接口）
+├── h5/         H5/Web 绑定（TypeScript + WASM/embind，暴露插件构造与目录）
 ├── python/     算法验证、数据分析、离线评估（纯 Python 参考实现）
 ├── matlab/     算法原型（坐标转换 / 卡尔曼 / 围栏概率）
 ├── tools/      轨迹回放、合成数据生成、性能基准、纯 C API 消费者示例
 ├── scripts/    构建与检查脚本
-└── docs/       接口文档、算法说明、性能数据
+└── docs/       接口文档、算法说明、插件指南、性能数据
 ```
+
+## 可插拔算法层
+
+`LocationEngine` 不再直接拥有具体算法成员，而是通过 `AlgorithmRegistry` 按名称
+创建五类插件（详见 [plugins.md](plugins.md)）：
+
+```
+EngineConfig(plugin names)
+        │
+        ▼
+AlgorithmRegistry ──▶ outlier  plugin ──▶ fusion plugin ──▶ filter plugin ──▶ estimate
+   (mutex, factories)       │                                     ▲
+                            └──▶ pdr plugin ──────────────────────┘（GNSS 缺失回退）
+                                                         │
+                                                         ▼
+                                              geofence plugin / 每个围栏独立实例
+```
+
+- 抽象接口：`OutlierAlgorithm`、`FusionAlgorithm`、`FilterAlgorithm`、
+  `PdrAlgorithm`、`GeofenceAlgorithm`，均继承 `Algorithm`。
+- 内置默认名：`hampel_speed_gate`、`weighted_irls`、`kalman_cv`、`weinberg_pdr`、
+  `hysteresis_sdf`；另提供 `speed_gate`、`weighted_mean`、`kalman_cv_fixed_q`、
+  `fixed_stride_pdr`、`instant_geofence` 作为可切换实现。
+- C++ 宿主可调用 `AlgorithmRegistry::instance().register_*()` 注册自定义算法；
+  C ABI 与各端通过 `ls_algorithm_list` / `ls_engine_create_with_plugin_names` /
+  `ls_engine_plugin_name` 发现、选择、查询插件。
+- 兼容：省略插件名时解析为类别默认实现；未知名称在 C++ 抛 `std::invalid_argument`，
+  C ABI 返回 `NULL` 并写入 `ls_last_error()`。
 
 ## 核心数据流
 
@@ -57,8 +85,9 @@ location-sdk/
 | 多源融合 | `fusion.hpp` | `fusion.cpp` | 权重模型、Huber IRLS、协方差交集 |
 | 电子围栏 | `geofence.hpp` | `geofence.cpp` | 圆/多边形 SDF、概率、迟滞状态机、停留 |
 | PDR | `pdr.hpp` | `pdr.cpp` | 计步、步长、航向、偏置跟踪 |
-| 引擎编排 | `location_engine.hpp` | `location_engine.cpp` | 串联以上模块，管理状态与事件队列 |
-| C API | `c_api.h` | `c_api.cpp` | 供各语言绑定使用的稳定 C ABI |
+| 引擎编排 | `location_engine.hpp` | `location_engine.cpp` | 通过注册表创建并编排各算法插件、管理状态与事件队列 |
+| 插件接口与注册表 | `algorithm_base.hpp`, `algorithm.hpp`, `algorithm_registry.hpp` | `algorithm_registry.cpp`, `builtin_algorithms.cpp` | 算法抽象接口、内置实现注册、运行时发现/选择/自定义注册 |
+| C API | `c_api.h` | `c_api.cpp` | 供各语言绑定使用的稳定 C ABI（含插件目录与字符串工厂） |
 | 版本 | `version.hpp` | `version.cpp` | 版本字符串 |
 
 `core/CMakeLists.txt` 使用 `GLOB CONFIGURE_DEPENDS` 收集 `src/*.cpp` 与 `tests/test_*.cpp`，

@@ -4,6 +4,7 @@
 #include <deque>
 #include <vector>
 
+#include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/types.hpp"
 
 namespace location_sdk {
@@ -32,6 +33,8 @@ struct OutlierConfig {
   /// Batch density clustering radius and minimum neighbors (including self).
   double density_radius_m = 30.0;
   int density_min_neighbors = 3;
+  /// When false, the Hampel step-speed gate is skipped (used by `speed_gate`).
+  bool enable_hampel = true;
 };
 
 enum class OutlierReason {
@@ -58,6 +61,15 @@ struct OutlierDecision {
   double distance_from_last_m = 0.0;
 };
 
+/// Pluggable outlier gate interface.
+class OutlierAlgorithm : public Algorithm {
+ public:
+  AlgorithmCategory category() const noexcept override { return AlgorithmCategory::kOutlier; }
+  virtual OutlierDecision check(const TimedLocalPoint& sample, double predicted_sigma_m = 0.0) = 0;
+  virtual bool has_reference() const noexcept = 0;
+  virtual const TimedLocalPoint& last_accepted() const noexcept = 0;
+};
+
 /// Sliding-window Hampel filter for scalar streams (speed, residual, ...).
 class HampelFilter {
  public:
@@ -82,19 +94,20 @@ class HampelFilter {
 
 /// Sequential multi-stage outlier detector: accuracy gate -> jump guard ->
 /// implied-speed gate -> Hampel check on step speed.
-class OutlierDetector {
+class OutlierDetector : public OutlierAlgorithm {
  public:
   explicit OutlierDetector(const OutlierConfig& config = OutlierConfig{});
 
-  void reset() noexcept;
+  const char* name() const noexcept override { return algorithm_names::kOutlierDefault; }
+  void reset() noexcept override;
 
   /// Evaluate a new sample. `predicted_sigma_m` is the 1-sigma position
   /// uncertainty from the motion filter, used to widen the motion gate during
   /// GNSS gaps. Accepted samples update the internal reference state.
-  OutlierDecision check(const TimedLocalPoint& sample, double predicted_sigma_m = 0.0);
+  OutlierDecision check(const TimedLocalPoint& sample, double predicted_sigma_m = 0.0) override;
 
-  bool has_reference() const noexcept { return has_last_; }
-  const TimedLocalPoint& last_accepted() const noexcept { return last_; }
+  bool has_reference() const noexcept override { return has_last_; }
+  const TimedLocalPoint& last_accepted() const noexcept override { return last_; }
   const OutlierConfig& config() const noexcept { return config_; }
 
  private:

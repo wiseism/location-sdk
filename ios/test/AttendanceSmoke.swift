@@ -124,6 +124,43 @@ struct AttendanceSmoke {
                                     passed: failures.isEmpty, status: "SUPPORT", address: placeholder,
                                     distanceM: 0, radiusM: 0, integrity: assessment.label))
 
+        // Pluggable algorithm registry and runtime selection.
+        let algorithms = LocationEngine.availableAlgorithms()
+        expect(algorithms.contains { $0.category == .filter && $0.name == "kalman_cv" && $0.isDefault },
+               "catalog missing default filter kalman_cv")
+        expect(algorithms.contains { $0.category == .geofence && $0.name == "instant_geofence" && !$0.isDefault },
+               "catalog missing instant_geofence")
+        let pluginConfig = EnginePlugins(outlier: "speed_gate",
+                                        fusion: "weighted_mean",
+                                        filter: "kalman_cv_fixed_q",
+                                        pdr: "fixed_stride_pdr",
+                                        geofence: "instant_geofence")
+        let pluginEngine = LocationEngine(origin: office, plugins: pluginConfig)
+        expect(pluginEngine.isValid, "plugin engine should be valid")
+        if let active = pluginEngine.activePlugins() {
+            expect(active.outlier == "speed_gate" && active.fusion == "weighted_mean"
+                   && active.filter == "kalman_cv_fixed_q" && active.pdr == "fixed_stride_pdr"
+                   && active.geofence == "instant_geofence",
+                   "active plugins mismatch: \(active)")
+        } else {
+            expect(false, "pluginEngine activePlugins returned nil")
+        }
+        expect(pluginEngine.addCircleFence(id: "office", centerEast: 0, centerNorth: 0, radius: 20.0),
+               "plugin engine addCircleFence failed")
+        let pluginEstimate = pluginEngine.ingest(
+            timestamp: 0.0,
+            latitude: office.latitude + 10.0 / 111319.49,
+            longitude: office.longitude,
+            altitude: office.altitude,
+            accuracy: 100.0)
+        expect(pluginEstimate?.accepted == true, "plugin engine ingest failed")
+        let badEngine = LocationEngine(origin: office, plugins: EnginePlugins(outlier: "no_such_plugin"))
+        expect(!badEngine.isValid && badEngine.activePlugins() == nil,
+               "unknown plugin should produce invalid engine")
+        cases.append(AttendanceCase(name: "pluggable_algorithm_registry", passed: failures.isEmpty,
+                                    status: "PLUGINS", address: "plugins", distanceM: 0,
+                                    radiusM: 0, integrity: "ok"))
+
         let report = AttendanceReport(module: "ios-swift", cases: cases, passed: failures.isEmpty,
                                       failures: failures)
         let encoder = JSONEncoder()

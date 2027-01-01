@@ -3,6 +3,7 @@
 #import "AttendanceService.h"
 #import "AttendanceLogStore.h"
 #import "LSIntegrityChecker.h"
+#import "LSLocationEngine.h"
 
 static NSDictionary *RunCase(NSString *name, LSAttendanceService *service, LSAttendancePunch *punch,
                              NSString *expectedStatus, NSString *expectedAddress, NSMutableArray *failures) {
@@ -114,6 +115,45 @@ int main(int argc, const char *argv[]) {
         }
         [cases addObject:@{@"name": @"plain_text_log_store", @"passed": @(logOK)}];
         [NSFileManager.defaultManager removeItemAtPath:tempLog error:nil];
+
+        // Pluggable algorithm registry and runtime selection.
+        NSArray<LSAlgorithmInfo *> *algorithms = [LSLocationEngine availableAlgorithms];
+        BOOL foundDefaultFilter = NO;
+        BOOL foundInstantGeofence = NO;
+        for (LSAlgorithmInfo *info in algorithms) {
+            if (info.category == LS_ALGORITHM_FILTER && [info.name isEqualToString:@"kalman_cv"] && info.isDefault) {
+                foundDefaultFilter = YES;
+            }
+            if (info.category == LS_ALGORITHM_GEOFENCE && [info.name isEqualToString:@"instant_geofence"]) {
+                foundInstantGeofence = YES;
+            }
+        }
+        LSLocationEnginePlugins *plugins = [[LSLocationEnginePlugins alloc] initWithOutlier:@"speed_gate"
+                                                                                     fusion:@"weighted_mean"
+                                                                                     filter:@"kalman_cv_fixed_q"
+                                                                                        pdr:@"fixed_stride_pdr"
+                                                                                   geofence:@"instant_geofence"];
+        LSLocationEngine *pluginEngine = [[LSLocationEngine alloc] initWithOrigin:office plugins:plugins];
+        LSLocationEnginePlugins *active = pluginEngine.activePlugins;
+        BOOL activeOK = pluginEngine.isValid && [active.outlier isEqualToString:@"speed_gate"]
+            && [active.fusion isEqualToString:@"weighted_mean"]
+            && [active.filter isEqualToString:@"kalman_cv_fixed_q"]
+            && [active.pdr isEqualToString:@"fixed_stride_pdr"]
+            && [active.geofence isEqualToString:@"instant_geofence"];
+        LSLocationEnginePlugins *badPlugins = [[LSLocationEnginePlugins alloc] initWithOutlier:@"no_such_plugin"
+                                                                                       fusion:@"weighted_irls"
+                                                                                       filter:@"kalman_cv"
+                                                                                          pdr:@"weinberg_pdr"
+                                                                                     geofence:@"hysteresis_sdf"];
+        LSLocationEngine *badEngine = [[LSLocationEngine alloc] initWithOrigin:office plugins:badPlugins];
+        BOOL badRejected = !badEngine.isValid && badEngine.activePlugins == nil
+            && [badEngine.creationError containsString:@"no_such_plugin"];
+        BOOL pluginOK = algorithms.count >= 10 && foundDefaultFilter && foundInstantGeofence
+            && activeOK && badRejected;
+        if (!pluginOK) {
+            [failures addObject:@"pluggable algorithm registry or plugin selection failed"];
+        }
+        [cases addObject:@{@"name": @"pluggable_algorithm_registry", @"passed": @(pluginOK)}];
 
         NSDictionary *report = @{
             @"module": @"ios-objc",

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/types.hpp"
 
 namespace location_sdk {
@@ -61,29 +62,47 @@ enum class GeofenceEventType { kNone, kEntered, kExited };
 const char* to_string(GeofenceState state) noexcept;
 const char* to_string(GeofenceEventType type) noexcept;
 
+/// Pluggable geofence monitor/state-machine interface.
+class GeofenceAlgorithm : public Algorithm {
+ public:
+  AlgorithmCategory category() const noexcept override { return AlgorithmCategory::kGeofence; }
+  virtual GeofenceEventType update(int64_t timestamp_ms, const Vec2& position_m, double accuracy_m) = 0;
+  virtual GeofenceState state() const noexcept = 0;
+  virtual double last_signed_distance_m() const noexcept = 0;
+  virtual double last_inside_probability() const noexcept = 0;
+  virtual int64_t inside_duration_ms(int64_t now_ms) const noexcept = 0;
+  virtual int64_t entered_since_ms() const noexcept = 0;
+  virtual bool enter_pending() const noexcept = 0;
+  virtual bool exit_pending() const noexcept = 0;
+  virtual const Geofence& fence() const noexcept = 0;
+  virtual const GeofenceConfig& config() const noexcept = 0;
+};
+
 /// Debounced geofence state machine with accuracy-aware confidence, hysteresis
 /// margins, dwell (enter) and grace (exit) timers.
-class GeofenceMonitor {
+class GeofenceMonitor : public GeofenceAlgorithm {
  public:
   GeofenceMonitor(const Geofence& fence, const GeofenceConfig& config = GeofenceConfig{});
 
+  const char* name() const noexcept override { return algorithm_names::kGeofenceDefault; }
+
   /// Feed a position estimate. Returns kEntered / kExited on state transitions.
-  GeofenceEventType update(int64_t timestamp_ms, const Vec2& position_m, double accuracy_m);
+  GeofenceEventType update(int64_t timestamp_ms, const Vec2& position_m, double accuracy_m) override;
 
-  void reset() noexcept;
+  void reset() noexcept override;
 
-  GeofenceState state() const noexcept { return state_; }
-  double last_signed_distance_m() const noexcept { return last_sdf_; }
-  double last_inside_probability() const noexcept { return last_probability_; }
+  GeofenceState state() const noexcept override { return state_; }
+  double last_signed_distance_m() const noexcept override { return last_sdf_; }
+  double last_inside_probability() const noexcept override { return last_probability_; }
 
   /// Time spent continuously inside; 0 when not inside.
-  int64_t inside_duration_ms(int64_t now_ms) const noexcept;
-  int64_t entered_since_ms() const noexcept { return entered_since_ms_; }
-  bool enter_pending() const noexcept { return enter_pending_; }
-  bool exit_pending() const noexcept { return exit_pending_; }
+  int64_t inside_duration_ms(int64_t now_ms) const noexcept override;
+  int64_t entered_since_ms() const noexcept override { return entered_since_ms_; }
+  bool enter_pending() const noexcept override { return enter_pending_; }
+  bool exit_pending() const noexcept override { return exit_pending_; }
 
-  const Geofence& fence() const noexcept { return fence_; }
-  const GeofenceConfig& config() const noexcept { return config_; }
+  const Geofence& fence() const noexcept override { return fence_; }
+  const GeofenceConfig& config() const noexcept override { return config_; }
 
  private:
   Geofence fence_;

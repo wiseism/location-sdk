@@ -2,6 +2,6 @@
 
 namespace location_sdk {
 
-const char* version_string() noexcept { return "0.1.0"; }
+const char* version_string() noexcept { return "0.2.0"; }
 
 }  // namespace location_sdk

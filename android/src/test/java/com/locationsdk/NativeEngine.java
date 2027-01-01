@@ -7,6 +7,12 @@ package com.locationsdk;
  */
 public final class NativeEngine {
     static native long nativeCreate(double lat, double lon, double alt);
+    static native long nativeCreateWithPlugins(
+            double lat, double lon, double alt,
+            String outlier, String fusion, String filter, String pdr, String geofence);
+    static native String nativeLastError();
+    static native String nativeAlgorithmCatalog();
+    static native String nativePluginNames(long handle);
     static native void nativeDestroy(long handle);
     static native boolean nativeAddCircleFence(
             long handle, String id, double cx, double cy, double radius,
@@ -28,6 +34,29 @@ public final class NativeEngine {
 
     public static void main(String[] args) {
         System.loadLibrary("location_sdk_jni");
+
+        final String catalog = nativeAlgorithmCatalog();
+        check(catalog.contains("kalman_cv"), "algorithm catalog missing kalman_cv");
+        check(catalog.contains("instant_geofence"), "algorithm catalog missing instant_geofence");
+
+        final long pluginEngine = nativeCreateWithPlugins(
+                31.8206, 117.2272, 30.0,
+                "speed_gate", "weighted_mean", "kalman_cv_fixed_q", "fixed_stride_pdr", "instant_geofence");
+        check(pluginEngine != 0L, "nativeCreateWithPlugins returned null handle");
+        final String pluginNames = nativePluginNames(pluginEngine);
+        check(pluginNames.equals(
+                "speed_gate\nweighted_mean\nkalman_cv_fixed_q\nfixed_stride_pdr\ninstant_geofence"),
+                "unexpected active plugin names: " + pluginNames);
+        double[] pluginEst = nativeIngest(pluginEngine, 0.0, 31.8206, 117.2272, 30.0, 5.0, 1, 1.0);
+        check(pluginEst[0] == 1.0 && pluginEst[6] == 1.0, "plugin engine ingest failed");
+        nativeDestroy(pluginEngine);
+
+        final long badEngine = nativeCreateWithPlugins(
+                31.8206, 117.2272, 30.0,
+                "no_such_plugin", null, null, null, null);
+        check(badEngine == 0L, "unknown plugin should fail engine creation");
+        check(nativeLastError().contains("no_such_plugin"),
+                "last error should mention unknown plugin: " + nativeLastError());
 
         final long engine = nativeCreate(31.8206, 117.2272, 30.0);
         check(engine != 0L, "nativeCreate returned null handle");

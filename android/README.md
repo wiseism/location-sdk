@@ -22,3 +22,25 @@ engine.close()
 ```
 
 权限、后台保活、厂商定位策略适配属于宿主 App 职责，不在核心库内处理。
+
+## 可插拔算法（v0.2.0）
+
+```kotlin
+val engine = LocationEngine(
+    originLat = 31.8206, originLon = 117.2272, originAlt = 30.0,
+    plugins = EnginePlugins(
+        outlier = "speed_gate",
+        fusion = "weighted_mean",
+        filter = "kalman_cv_fixed_q",
+        pdr = "fixed_stride_pdr",
+        geofence = "instant_geofence"
+    )
+)
+val active = engine.activePlugins
+val catalog = LocationEngine.availableAlgorithms()
+```
+
+旧的三参数/两参数构造仍使用 `EnginePlugins.default`（`hampel_speed_gate` /
+`weighted_irls` / `kalman_cv` / `weinberg_pdr` / `hysteresis_sdf`）。未知插件名会在
+构造时抛出 `IllegalArgumentException`，消息带原生 `ls_last_error()` 细节。
+详见 [../docs/plugins.md](../docs/plugins.md)。

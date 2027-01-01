@@ -30,6 +30,65 @@ JNIEXPORT jlong JNICALL Java_com_locationsdk_NativeEngine_nativeCreate(JNIEnv*, 
   return reinterpret_cast<jlong>(ls_engine_create(&origin));
 }
 
+JNIEXPORT jlong JNICALL Java_com_locationsdk_NativeEngine_nativeCreateWithPlugins(
+    JNIEnv* env, jclass, jdouble lat, jdouble lon, jdouble alt, jstring outlier, jstring fusion,
+    jstring filter, jstring pdr, jstring geofence) {
+  const ls_geo_point origin{lat, lon, alt};
+  const std::string outlier_name = to_string(env, outlier);
+  const std::string fusion_name = to_string(env, fusion);
+  const std::string filter_name = to_string(env, filter);
+  const std::string pdr_name = to_string(env, pdr);
+  const std::string geofence_name = to_string(env, geofence);
+  ls_engine* engine = ls_engine_create_with_plugin_names(
+      &origin, nullptr, outlier_name.empty() ? nullptr : outlier_name.c_str(),
+      fusion_name.empty() ? nullptr : fusion_name.c_str(),
+      filter_name.empty() ? nullptr : filter_name.c_str(),
+      pdr_name.empty() ? nullptr : pdr_name.c_str(),
+      geofence_name.empty() ? nullptr : geofence_name.c_str());
+  return reinterpret_cast<jlong>(engine);
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeLastError(JNIEnv* env, jclass) {
+  const char* message = ls_last_error();
+  return env->NewStringUTF(message == nullptr ? "" : message);
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeAlgorithmCatalog(JNIEnv* env, jclass) {
+  std::string catalog;
+  const int count = ls_algorithm_count();
+  if (count > 0) {
+    std::vector<ls_algorithm_info> infos(static_cast<std::size_t>(count));
+    const int written = ls_algorithm_list(infos.data(), count);
+    for (int i = 0; i < written; ++i) {
+      const ls_algorithm_info& info = infos[static_cast<std::size_t>(i)];
+      catalog += std::to_string(info.category);
+      catalog += '\t';
+      catalog += info.name;
+      catalog += '\t';
+      catalog += info.description;
+      catalog += '\t';
+      catalog += info.is_default != 0 ? "1" : "0";
+      catalog += '\n';
+    }
+  }
+  return env->NewStringUTF(catalog.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativePluginNames(JNIEnv* env, jclass,
+                                                                              jlong handle) {
+  if (handle == 0) return env->NewStringUTF("");
+  std::string names;
+  for (int category = LS_ALGORITHM_OUTLIER; category <= LS_ALGORITHM_GEOFENCE; ++category) {
+    char buffer[64] = {0};
+    if (!ls_engine_plugin_name(as_engine(handle), category, buffer, sizeof(buffer))) {
+      return env->NewStringUTF("");
+    }
+    if (category != LS_ALGORITHM_OUTLIER) names += '\n';
+    names += buffer;
+  }
+  return env->NewStringUTF(names.c_str());
+}
+
 JNIEXPORT void JNICALL Java_com_locationsdk_NativeEngine_nativeDestroy(JNIEnv*, jclass, jlong handle) {
   ls_engine_destroy(as_engine(handle));
 }

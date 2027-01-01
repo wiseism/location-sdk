@@ -26,6 +26,36 @@ object GeofenceState {
     const val NOT_FOUND = -1
 }
 
+/** Mirrors ls_algorithm_category. */
+object AlgorithmCategory {
+    const val OUTLIER = 0
+    const val FUSION = 1
+    const val FILTER = 2
+    const val PDR = 3
+    const val GEOFENCE = 4
+}
+
+/** One runtime-discoverable algorithm implementation. */
+data class AlgorithmInfo(
+    val category: Int,
+    val name: String,
+    val summary: String,
+    val isDefault: Boolean
+)
+
+/** Pluggable algorithm names selected when constructing LocationEngine. */
+data class EnginePlugins(
+    val outlier: String = "hampel_speed_gate",
+    val fusion: String = "weighted_irls",
+    val filter: String = "kalman_cv",
+    val pdr: String = "weinberg_pdr",
+    val geofence: String = "hysteresis_sdf"
+) {
+    companion object {
+        val default = EnginePlugins()
+    }
+}
+
 data class LocationEstimate(
     val valid: Boolean,
     val eastM: Double,
@@ -54,6 +84,13 @@ private object NativeEngine {
     }
 
     external fun nativeCreate(lat: Double, lon: Double, alt: Double): Long
+    external fun nativeCreateWithPlugins(
+        lat: Double, lon: Double, alt: Double,
+        outlier: String?, fusion: String?, filter: String?, pdr: String?, geofence: String?
+    ): Long
+    external fun nativeLastError(): String
+    external fun nativeAlgorithmCatalog(): String
+    external fun nativePluginNames(handle: Long): String
     external fun nativeDestroy(handle: Long)
     external fun nativeAddCircleFence(
         handle: Long, id: String, cx: Double, cy: Double, radius: Double,
@@ -75,15 +112,51 @@ private object NativeEngine {
  * Thread-safe? No: callers must serialize calls per engine instance (typical
  * usage: one positioning worker thread per engine).
  */
-class LocationEngine(
+class LocationEngine @JvmOverloads constructor(
     originLat: Double,
     originLon: Double,
-    originAlt: Double = 0.0
+    originAlt: Double = 0.0,
+    plugins: EnginePlugins = EnginePlugins.default
 ) : AutoCloseable {
-    private var handle: Long = NativeEngine.nativeCreate(originLat, originLon, originAlt)
+    private var handle: Long = NativeEngine.nativeCreateWithPlugins(
+        originLat, originLon, originAlt,
+        plugins.outlier, plugins.fusion, plugins.filter, plugins.pdr, plugins.geofence
+    )
 
     init {
-        require(handle != 0L) { "failed to create native LocationEngine" }
+        require(handle != 0L) {
+            val detail = NativeEngine.nativeLastError()
+            if (detail.isBlank()) "failed to create native LocationEngine"
+            else "failed to create native LocationEngine: $detail"
+        }
+    }
+
+    /** Active plugin names resolved by the native engine. */
+    val activePlugins: EnginePlugins
+        get() {
+            checkOpen()
+            val parts = NativeEngine.nativePluginNames(handle).split('\n')
+            require(parts.size >= 5) { "native plugin metadata unavailable" }
+            return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4])
+        }
+
+    companion object {
+        /** Discovery for all built-in and registered algorithm plugins. */
+        @JvmStatic
+        fun availableAlgorithms(): List<AlgorithmInfo> =
+            NativeEngine.nativeAlgorithmCatalog().lineSequence()
+                .filter { it.isNotBlank() }
+                .mapNotNull { line ->
+                    val cols = line.split('\t')
+                    if (cols.size < 4) return@mapNotNull null
+                    AlgorithmInfo(
+                        category = cols[0].toIntOrNull() ?: return@mapNotNull null,
+                        name = cols[1],
+                        summary = cols[2],
+                        isDefault = cols[3] == "1"
+                    )
+                }
+                .toList()
     }
 
     fun addCircleFence(

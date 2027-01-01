@@ -49,3 +49,19 @@ profile，再由 `check_browser_report.cjs` 校验并输出报告（artifact
 - CI 用 headless Chromium 分别以 PC 与移动端 profile 自动打卡（页面支持
   `test=1&autoPunch=1&mockLat=...&mockLon=...&mockAddress=...` 测试参数），
   由 `h5/test/check_attendance_dom.cjs` 校验 UI 区块、结果、中文街道地址与响应式布局。
+
+## 可插拔算法（v0.2.0）
+
+```js
+const mod = await createLocationSdkModule();
+const engine = new mod.Engine(
+  31.8206, 117.2272, 30.0,
+  'speed_gate', 'weighted_mean', 'kalman_cv_fixed_q', 'fixed_stride_pdr', 'instant_geofence');
+if (!engine.valid()) console.error(mod.lastError());
+console.log(engine.activePlugins(), mod.algorithmCatalog().size(), mod.defaultPlugins());
+```
+
+TypeScript 的 `LocationClient` 支持可选 `plugins` 参数及
+`isValid` / `activePlugins` / `LocationClient.availableAlgorithms(mod)`；
+三参数 `new mod.Engine(lat, lon, alt)` 保持默认插件行为。详见
+[../docs/plugins.md](../docs/plugins.md)。

@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/coordinates.hpp"
 #include "location_sdk/detail/matrix.hpp"
 #include "location_sdk/types.hpp"
@@ -57,6 +58,17 @@ struct CovarianceMeasurement {
   double weight = 1.0;
 };
 
+/// Pluggable multi-source fusion interface.
+class FusionAlgorithm : public Algorithm {
+ public:
+  AlgorithmCategory category() const noexcept override { return AlgorithmCategory::kFusion; }
+  virtual double compute_weight(const LocalMeasurement& measurement, double now_s) const noexcept = 0;
+  virtual FusedFix fuse(const std::vector<LocalMeasurement>& measurements, double now_s) const = 0;
+  virtual FusedFix fuse_covariance_intersection(
+      const std::vector<CovarianceMeasurement>& measurements) const = 0;
+  virtual const FusionConfig& config() const noexcept = 0;
+};
+
 /// Prior reliability assigned to each source (used multiplicatively in weights).
 double source_reliability(PositionSource source) noexcept;
 /// Typical accuracy (meters) documented for each source (metadata helper;
@@ -68,21 +80,25 @@ LocalMeasurement to_local_measurement(const PositionMeasurement& measurement, co
 
 /// Inverse-variance + recency + reliability weighted multi-source fusion with
 /// optional Huber IRLS robustness.
-class MultiSourceFusion {
+class MultiSourceFusion : public FusionAlgorithm {
  public:
   explicit MultiSourceFusion(const FusionConfig& config = FusionConfig{});
 
+  const char* name() const noexcept override { return algorithm_names::kFusionDefault; }
+  void reset() noexcept override {}
+
   /// Scalar weight for one local measurement at fusion time `now_s`.
-  double compute_weight(const LocalMeasurement& measurement, double now_s) const noexcept;
+  double compute_weight(const LocalMeasurement& measurement, double now_s) const noexcept override;
 
   /// Fuse a set of local measurements. Invalid/expired inputs are skipped.
-  FusedFix fuse(const std::vector<LocalMeasurement>& measurements, double now_s) const;
+  FusedFix fuse(const std::vector<LocalMeasurement>& measurements, double now_s) const override;
 
   /// Covariance intersection for correlated / arbitrary-covariance sources.
   /// For two sources the mixing coefficient is chosen to minimize trace(P).
-  FusedFix fuse_covariance_intersection(const std::vector<CovarianceMeasurement>& measurements) const;
+  FusedFix fuse_covariance_intersection(
+      const std::vector<CovarianceMeasurement>& measurements) const override;
 
-  const FusionConfig& config() const noexcept { return config_; }
+  const FusionConfig& config() const noexcept override { return config_; }
 
  private:
   FusionConfig config_;

@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "location_sdk/algorithm_registry.hpp"
 #include "location_sdk/attendance.hpp"
 #include "location_sdk/location_engine.hpp"
 #include "location_sdk/version.hpp"
@@ -18,6 +21,80 @@ struct ls_engine {
 };
 
 namespace {
+
+thread_local std::string g_last_error;
+
+void set_last_error(const std::string& message) { g_last_error = message; }
+void clear_last_error() { g_last_error.clear(); }
+
+template <std::size_t N>
+void copy_cstr(char (&dst)[N], const std::string& src) {
+  std::memset(dst, 0, N);
+  if (N == 0) return;
+  const std::size_t copy_len = std::min<std::size_t>(src.size(), N - 1);
+  std::memcpy(dst, src.data(), copy_len);
+  dst[copy_len] = '\0';
+}
+
+bool copy_cstr_n(char* dst, std::size_t size, const std::string& src) {
+  if (dst == nullptr || size == 0) return false;
+  std::memset(dst, 0, size);
+  const std::size_t copy_len = std::min<std::size_t>(src.size(), size - 1);
+  std::memcpy(dst, src.data(), copy_len);
+  dst[copy_len] = '\0';
+  return true;
+}
+
+std::string optional_cstr(const char* text) { return text == nullptr ? std::string() : std::string(text); }
+
+location_sdk::EngineConfig make_engine_config(const ls_engine_config* config) {
+  location_sdk::EngineConfig cfg;
+  if (config != nullptr) {
+    cfg.enable_pdr = config->enable_pdr != 0;
+    if (config->fusion_window_s > 0.0) cfg.fusion_window_s = config->fusion_window_s;
+    if (config->gnss_gap_pdr_after_s > 0.0) cfg.gnss_gap_pdr_after_s = config->gnss_gap_pdr_after_s;
+  }
+  return cfg;
+}
+
+ls_engine* create_engine(const ls_geo_point* origin, const location_sdk::EngineConfig& cfg) {
+  if (origin == nullptr) {
+    set_last_error("origin is null");
+    return nullptr;
+  }
+  try {
+    location_sdk::GeoPoint o{origin->latitude_deg, origin->longitude_deg, origin->altitude_m};
+    return new ls_engine(o, cfg);
+  } catch (const std::exception& error) {
+    set_last_error(error.what());
+    return nullptr;
+  } catch (...) {
+    set_last_error("failed to create location engine");
+    return nullptr;
+  }
+}
+
+bool valid_algorithm_category(int category, location_sdk::AlgorithmCategory* out) {
+  if (out == nullptr || category < 0 || category > 4) return false;
+  *out = static_cast<location_sdk::AlgorithmCategory>(category);
+  return true;
+}
+
+std::string plugin_name_for(const location_sdk::EngineConfig& cfg, location_sdk::AlgorithmCategory category) {
+  switch (category) {
+    case location_sdk::AlgorithmCategory::kOutlier:
+      return cfg.outlier_algorithm;
+    case location_sdk::AlgorithmCategory::kFusion:
+      return cfg.fusion_algorithm;
+    case location_sdk::AlgorithmCategory::kFilter:
+      return cfg.filter_algorithm;
+    case location_sdk::AlgorithmCategory::kPdr:
+      return cfg.pdr_algorithm;
+    case location_sdk::AlgorithmCategory::kGeofence:
+      return cfg.geofence_algorithm;
+  }
+  return {};
+}
 
 void fill_estimate(const location_sdk::LocationEstimate& src, ls_estimate* dst) {
   if (dst == nullptr) return;
@@ -51,47 +128,79 @@ location_sdk::GeofenceConfig make_geofence_config(int64_t min_dwell_ms, int64_t 
   return cfg;
 }
 
-template <std::size_t N>
-void copy_cstr(char (&dst)[N], const std::string& src) {
-  std::memset(dst, 0, N);
-  if (N == 0) return;
-  const std::size_t copy_len = std::min<std::size_t>(src.size(), N - 1);
-  std::memcpy(dst, src.data(), copy_len);
-  dst[copy_len] = '\0';
-}
-
-std::string optional_cstr(const char* text) { return text == nullptr ? std::string() : std::string(text); }
-
 }  // namespace
 
 extern "C" {
 
 const char* ls_version(void) { return location_sdk::version_string(); }
 
-ls_engine* ls_engine_create(const ls_geo_point* origin) {
-  if (origin == nullptr) return nullptr;
-  try {
-    location_sdk::GeoPoint o{origin->latitude_deg, origin->longitude_deg, origin->altitude_m};
-    return new ls_engine(o, location_sdk::EngineConfig{});
-  } catch (...) {
-    return nullptr;
+const char* ls_last_error(void) { return g_last_error.c_str(); }
+
+int ls_algorithm_count(void) {
+  return static_cast<int>(location_sdk::AlgorithmRegistry::instance().list_all().size());
+}
+
+int ls_algorithm_list(ls_algorithm_info* out, int max_count) {
+  if (out == nullptr || max_count <= 0) return 0;
+  const std::vector<location_sdk::AlgorithmDescriptor> all =
+      location_sdk::AlgorithmRegistry::instance().list_all();
+  const int limit = std::min<int>(max_count, static_cast<int>(all.size()));
+  for (int i = 0; i < limit; ++i) {
+    ls_algorithm_info& dst = out[i];
+    std::memset(&dst, 0, sizeof(dst));
+    dst.category = static_cast<int>(all[static_cast<std::size_t>(i)].category);
+    copy_cstr(dst.name, all[static_cast<std::size_t>(i)].name);
+    copy_cstr(dst.description, all[static_cast<std::size_t>(i)].description);
+    dst.is_default = all[static_cast<std::size_t>(i)].is_default ? 1 : 0;
   }
+  return limit;
+}
+
+int ls_algorithm_exists(int category, const char* name) {
+  location_sdk::AlgorithmCategory parsed{};
+  if (!valid_algorithm_category(category, &parsed) || name == nullptr || name[0] == '\0') return 0;
+  return location_sdk::AlgorithmRegistry::instance().has(parsed, name) ? 1 : 0;
+}
+
+const char* ls_algorithm_default_name(int category) {
+  location_sdk::AlgorithmCategory parsed{};
+  if (!valid_algorithm_category(category, &parsed)) return nullptr;
+  static thread_local std::string name;
+  name = location_sdk::AlgorithmRegistry::instance().default_name(parsed);
+  return name.empty() ? nullptr : name.c_str();
+}
+
+ls_engine* ls_engine_create(const ls_geo_point* origin) {
+  clear_last_error();
+  return create_engine(origin, location_sdk::EngineConfig{});
 }
 
 ls_engine* ls_engine_create_with_config(const ls_geo_point* origin, const ls_engine_config* config) {
-  if (origin == nullptr) return nullptr;
-  try {
-    location_sdk::GeoPoint o{origin->latitude_deg, origin->longitude_deg, origin->altitude_m};
-    location_sdk::EngineConfig cfg;
-    if (config != nullptr) {
-      cfg.enable_pdr = config->enable_pdr != 0;
-      if (config->fusion_window_s > 0.0) cfg.fusion_window_s = config->fusion_window_s;
-      if (config->gnss_gap_pdr_after_s > 0.0) cfg.gnss_gap_pdr_after_s = config->gnss_gap_pdr_after_s;
-    }
-    return new ls_engine(o, cfg);
-  } catch (...) {
-    return nullptr;
-  }
+  clear_last_error();
+  return create_engine(origin, make_engine_config(config));
+}
+
+ls_engine* ls_engine_create_with_plugin_names(const ls_geo_point* origin, const ls_engine_config* config,
+                                              const char* outlier, const char* fusion, const char* filter,
+                                              const char* pdr, const char* geofence) {
+  clear_last_error();
+  location_sdk::EngineConfig cfg = make_engine_config(config);
+  cfg.outlier_algorithm = optional_cstr(outlier);
+  cfg.fusion_algorithm = optional_cstr(fusion);
+  cfg.filter_algorithm = optional_cstr(filter);
+  cfg.pdr_algorithm = optional_cstr(pdr);
+  cfg.geofence_algorithm = optional_cstr(geofence);
+  return create_engine(origin, cfg);
+}
+
+int ls_engine_plugin_name(const ls_engine* engine, int category, char* out, int out_size) {
+  if (engine == nullptr || out == nullptr || out_size <= 0) return 0;
+  location_sdk::AlgorithmCategory parsed{};
+  if (!valid_algorithm_category(category, &parsed)) return 0;
+  return copy_cstr_n(out, static_cast<std::size_t>(out_size),
+                     plugin_name_for(engine->engine.config(), parsed))
+             ? 1
+             : 0;
 }
 
 void ls_engine_destroy(ls_engine* engine) { delete engine; }

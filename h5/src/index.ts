@@ -26,7 +26,46 @@ export interface GeofenceEvent {
   insideDurationMs: number;
 }
 
+export const AlgorithmCategory = {
+  OUTLIER: 0,
+  FUSION: 1,
+  FILTER: 2,
+  PDR: 3,
+  GEOFENCE: 4,
+} as const;
+
+export interface AlgorithmInfo {
+  category: number;
+  name: string;
+  summary: string;
+  isDefault: boolean;
+}
+
+export interface EnginePlugins {
+  outlier: string;
+  fusion: string;
+  filter: string;
+  pdr: string;
+  geofence: string;
+}
+
+export const DEFAULT_PLUGINS: Readonly<EnginePlugins> = Object.freeze({
+  outlier: 'hampel_speed_gate',
+  fusion: 'weighted_irls',
+  filter: 'kalman_cv',
+  pdr: 'weinberg_pdr',
+  geofence: 'hysteresis_sdf',
+});
+
+export interface AlgorithmInfoList {
+  size(): number;
+  get(index: number): AlgorithmInfo;
+  delete(): void;
+}
+
 export interface WasmEngine {
+  valid(): boolean;
+  activePlugins(): EnginePlugins;
   addCircleFence(
     id: string,
     cx: number,
@@ -60,8 +99,23 @@ export interface WasmEngine {
 }
 
 export interface LocationSdkModule {
-  Engine: new (lat: number, lon: number, alt: number) => WasmEngine;
+  Engine: {
+    new (lat: number, lon: number, alt: number): WasmEngine;
+    new (
+      lat: number,
+      lon: number,
+      alt: number,
+      outlier: string,
+      fusion: string,
+      filter: string,
+      pdr: string,
+      geofence: string
+    ): WasmEngine;
+  };
   sdkVersion(): string;
+  lastError(): string;
+  algorithmCatalog(): AlgorithmInfoList;
+  defaultPlugins(): EnginePlugins;
   attendanceCheckIn(
     officeLat: number,
     officeLon: number,
@@ -96,8 +150,55 @@ export async function loadLocationSdk(moduleUrl: string): Promise<LocationSdkMod
 export class LocationClient {
   private engine: WasmEngine;
 
-  constructor(private module: LocationSdkModule, originLat: number, originLon: number, originAlt = 0) {
-    this.engine = new module.Engine(originLat, originLon, originAlt);
+  constructor(
+    private module: LocationSdkModule,
+    originLat: number,
+    originLon: number,
+    originAlt = 0,
+    plugins?: Partial<EnginePlugins>
+  ) {
+    if (plugins) {
+      const resolved: EnginePlugins = { ...DEFAULT_PLUGINS, ...plugins };
+      this.engine = new module.Engine(
+        originLat,
+        originLon,
+        originAlt,
+        resolved.outlier,
+        resolved.fusion,
+        resolved.filter,
+        resolved.pdr,
+        resolved.geofence
+      );
+    } else {
+      this.engine = new module.Engine(originLat, originLon, originAlt);
+    }
+  }
+
+  /** True when the native engine accepted all selected plugins. */
+  get isValid(): boolean {
+    return this.engine.valid();
+  }
+
+  /** Active plugin names resolved by the native engine. */
+  get activePlugins(): EnginePlugins {
+    return { ...this.engine.activePlugins() };
+  }
+
+  /** Discovery for all built-in and registered algorithm plugins. */
+  static availableAlgorithms(module: LocationSdkModule): AlgorithmInfo[] {
+    const list = module.algorithmCatalog();
+    const out: AlgorithmInfo[] = [];
+    for (let i = 0; i < list.size(); i += 1) out.push({ ...list.get(i) });
+    list.delete();
+    return out;
+  }
+
+  static defaultPlugins(module: LocationSdkModule): EnginePlugins {
+    return { ...module.defaultPlugins() };
+  }
+
+  static lastError(module: LocationSdkModule): string {
+    return module.lastError();
   }
 
   addCircleFence(id: string, cx: number, cy: number, radius: number, dwellMs = 0, graceMs = 0): boolean {

@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <utility>
+
+#include "location_sdk/algorithm_registry.hpp"
 
 namespace location_sdk {
 namespace {
@@ -13,26 +17,58 @@ math::Mat<2, 2> diagonal_covariance(double variance) noexcept {
   return m;
 }
 
+std::string resolved_name(const std::string& requested, const std::string& fallback) {
+  return requested.empty() ? fallback : requested;
+}
+
 }  // namespace
 
 LocationEngine::LocationEngine(const GeoPoint& origin, const EngineConfig& config)
-    : origin_(origin),
-      config_(config),
-      outlier_(config.outlier),
-      fusion_(config.fusion),
-      filter_(config.kalman),
-      pdr_(config.pdr) {}
+    : origin_(origin), config_(config) {
+  AlgorithmRegistry& registry = AlgorithmRegistry::instance();
+
+  config_.outlier_algorithm =
+      resolved_name(config_.outlier_algorithm, registry.default_name(AlgorithmCategory::kOutlier));
+  config_.fusion_algorithm =
+      resolved_name(config_.fusion_algorithm, registry.default_name(AlgorithmCategory::kFusion));
+  config_.filter_algorithm =
+      resolved_name(config_.filter_algorithm, registry.default_name(AlgorithmCategory::kFilter));
+  config_.pdr_algorithm =
+      resolved_name(config_.pdr_algorithm, registry.default_name(AlgorithmCategory::kPdr));
+  config_.geofence_algorithm =
+      resolved_name(config_.geofence_algorithm, registry.default_name(AlgorithmCategory::kGeofence));
+
+  outlier_ = registry.create_outlier(config_.outlier_algorithm, config_.outlier);
+  if (!outlier_) {
+    throw std::invalid_argument("unknown outlier algorithm: " + config_.outlier_algorithm);
+  }
+  fusion_ = registry.create_fusion(config_.fusion_algorithm, config_.fusion);
+  if (!fusion_) {
+    throw std::invalid_argument("unknown fusion algorithm: " + config_.fusion_algorithm);
+  }
+  filter_ = registry.create_filter(config_.filter_algorithm, config_.kalman);
+  if (!filter_) {
+    throw std::invalid_argument("unknown filter algorithm: " + config_.filter_algorithm);
+  }
+  pdr_ = registry.create_pdr(config_.pdr_algorithm, config_.pdr);
+  if (!pdr_) {
+    throw std::invalid_argument("unknown pdr algorithm: " + config_.pdr_algorithm);
+  }
+  if (!registry.has(AlgorithmCategory::kGeofence, config_.geofence_algorithm)) {
+    throw std::invalid_argument("unknown geofence algorithm: " + config_.geofence_algorithm);
+  }
+}
 
 void LocationEngine::reset() {
-  outlier_.reset();
-  filter_.reset();
-  pdr_.reset();
+  outlier_->reset();
+  filter_->reset();
+  pdr_->reset();
   nmea_.reset();
   recent_.clear();
   has_last_fix_ = false;
   last_fix_timestamp_s_ = 0.0;
   last_fix_accuracy_m_ = 20.0;
-  for (auto& entry : geofences_) entry.monitor.reset();
+  for (auto& entry : geofences_) entry.monitor->reset();
 }
 
 void LocationEngine::set_origin(const GeoPoint& origin) {
@@ -43,13 +79,19 @@ void LocationEngine::set_origin(const GeoPoint& origin) {
 
 bool LocationEngine::add_geofence(const std::string& id, const Geofence& fence, const GeofenceConfig& config) {
   if (id.empty() || !fence.is_valid()) return false;
+  std::unique_ptr<GeofenceAlgorithm> monitor =
+      AlgorithmRegistry::instance().create_geofence(config_.geofence_algorithm, fence, config);
+  if (!monitor) return false;
   for (auto& entry : geofences_) {
     if (entry.id == id) {
-      entry.monitor = GeofenceMonitor(fence, config);
+      entry.monitor = std::move(monitor);
       return true;
     }
   }
-  geofences_.push_back(GeofenceEntry{id, GeofenceMonitor(fence, config)});
+  GeofenceEntry entry;
+  entry.id = id;
+  entry.monitor = std::move(monitor);
+  geofences_.push_back(std::move(entry));
   return true;
 }
 
@@ -72,7 +114,7 @@ bool LocationEngine::has_geofence(const std::string& id) const noexcept {
 
 GeofenceState LocationEngine::geofence_state(const std::string& id) const {
   for (const auto& entry : geofences_) {
-    if (entry.id == id) return entry.monitor.state();
+    if (entry.id == id) return entry.monitor->state();
   }
   return GeofenceState::kUnknown;
 }
@@ -100,9 +142,9 @@ double LocationEngine::nmea_accuracy_m(const NmeaFix& fix) noexcept {
 LocationEstimate LocationEngine::make_estimate(double timestamp_s) const {
   LocationEstimate est;
   est.timestamp_s = timestamp_s;
-  if (!filter_.initialized()) return est;
-  const auto& state = filter_.state();
-  const auto& cov = filter_.covariance();
+  if (!filter_->initialized()) return est;
+  const auto& state = filter_->state();
+  const auto& cov = filter_->covariance();
   est.valid = true;
   est.position_m = Vec2{state[0], state[1]};
   est.velocity_mps = Vec2{state[2], state[3]};
@@ -120,16 +162,16 @@ void LocationEngine::update_geofences(double timestamp_s, const Vec2& position_m
   if (geofences_.empty()) return;
   const int64_t timestamp_ms = static_cast<int64_t>(std::llround(timestamp_s * 1000.0));
   for (auto& entry : geofences_) {
-    const GeofenceEventType type = entry.monitor.update(timestamp_ms, position_m, accuracy_1sigma_m);
+    const GeofenceEventType type = entry.monitor->update(timestamp_ms, position_m, accuracy_1sigma_m);
     if (type != GeofenceEventType::kNone && events != nullptr) {
       GeofenceEvent event;
       event.geofence_id = entry.id;
       event.type = type;
       event.timestamp_ms = timestamp_ms;
       event.position_m = position_m;
-      event.signed_distance_m = entry.monitor.last_signed_distance_m();
-      event.inside_probability = entry.monitor.last_inside_probability();
-      event.inside_duration_ms = entry.monitor.inside_duration_ms(timestamp_ms);
+      event.signed_distance_m = entry.monitor->last_signed_distance_m();
+      event.inside_probability = entry.monitor->last_inside_probability();
+      event.inside_duration_ms = entry.monitor->inside_duration_ms(timestamp_ms);
       events->push_back(event);
     }
   }
@@ -142,9 +184,9 @@ LocationEstimate LocationEngine::ingest(const PositionMeasurement& measurement,
   rejected.outlier_rejected = true;
 
   const LocalMeasurement local = to_local_measurement(measurement, origin_);
-  const double predicted_sigma = filter_.initialized() ? filter_.position_sigma_m() : 0.0;
+  const double predicted_sigma = filter_->initialized() ? filter_->position_sigma_m() : 0.0;
   const TimedLocalPoint timed{local.timestamp_s, local.position_m, local.accuracy_m};
-  const OutlierDecision decision = outlier_.check(timed, predicted_sigma);
+  const OutlierDecision decision = outlier_->check(timed, predicted_sigma);
   if (!decision.accept) {
     rejected.outlier_reason = decision.reason;
     rejected.source = measurement.source;
@@ -161,7 +203,7 @@ LocationEstimate LocationEngine::ingest(const PositionMeasurement& measurement,
                 recent_.end());
   recent_.push_back(local);
 
-  const FusedFix fused = fusion_.fuse(recent_, local.timestamp_s);
+  const FusedFix fused = fusion_->fuse(recent_, local.timestamp_s);
   if (!fused.valid) {
     rejected.outlier_reason = OutlierReason::kNone;
     rejected.measurement_accepted = false;
@@ -169,17 +211,17 @@ LocationEstimate LocationEngine::ingest(const PositionMeasurement& measurement,
   }
 
   double timestamp_s = local.timestamp_s;
-  if (!filter_.initialized()) {
-    filter_.initialize(fused.position_m, fused.covariance);
+  if (!filter_->initialized()) {
+    filter_->initialize(fused.position_m, fused.covariance);
   } else {
     const double dt = timestamp_s - last_fix_timestamp_s_;
-    if (dt > 0.0) filter_.predict(dt);
-    const auto update_result = filter_.update(fused.position_m, fused.covariance);
-    if (update_result != KalmanFilter2D::UpdateResult::kAccepted) {
+    if (dt > 0.0) filter_->predict(dt);
+    const auto update_result = filter_->update(fused.position_m, fused.covariance);
+    if (update_result != FilterUpdateResult::kAccepted) {
       LocationEstimate gated = make_estimate(timestamp_s);
       gated.measurement_accepted = false;
       gated.kalman_gated = true;
-      gated.nis = filter_.last_nis();
+      gated.nis = filter_->last_nis();
       gated.source = measurement.source;
       return gated;
     }
@@ -189,12 +231,12 @@ LocationEstimate LocationEngine::ingest(const PositionMeasurement& measurement,
   last_fix_timestamp_s_ = timestamp_s;
   LocationEstimate est = make_estimate(timestamp_s);
   est.measurement_accepted = true;
-  est.nis = filter_.last_nis();
+  est.nis = filter_->last_nis();
   est.source = fused.contributing_sources > 1 ? PositionSource::kFused : measurement.source;
   last_fix_accuracy_m_ = est.accuracy_m;
 
   // Keep PDR anchored to the latest filtered position.
-  pdr_.set_position(est.position_m);
+  pdr_->set_position(est.position_m);
 
   const double sigma_1d = std::sqrt(std::max(0.0, 0.5 * (est.covariance(0, 0) + est.covariance(1, 1))));
   update_geofences(timestamp_s, est.position_m, sigma_1d, events);
@@ -227,12 +269,12 @@ LocationEstimate LocationEngine::ingest_imu(const ImuSample& sample) {
   LocationEstimate out;
   out.timestamp_s = sample.timestamp_s;
   if (!config_.enable_pdr) return out;
-  const PdrUpdate update = pdr_.update(sample);
-  if (!update.step_detected || !filter_.initialized() || !has_last_fix_) return out;
+  const PdrUpdate update = pdr_->update(sample);
+  if (!update.step_detected || !filter_->initialized() || !has_last_fix_) return out;
   const double gap = sample.timestamp_s - last_fix_timestamp_s_;
   if (gap < config_.gnss_gap_pdr_after_s) return out;
 
-  const auto& state = filter_.state();
+  const auto& state = filter_->state();
   const Vec2 drift{update.position_m.x - state[0], update.position_m.y - state[1]};
   const double distance = std::hypot(drift.x, drift.y);
   const double sigma = last_fix_accuracy_m_ * (1.0 + config_.pdr_drift_ratio * distance);

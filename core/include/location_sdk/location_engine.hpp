@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/coordinates.hpp"
 #include "location_sdk/fusion.hpp"
 #include "location_sdk/geofence.hpp"
@@ -30,6 +32,14 @@ struct EngineConfig {
   double gnss_gap_pdr_after_s = 3.0;
   /// Assumed relative PDR displacement error when reporting PDR-only accuracy.
   double pdr_drift_ratio = 0.15;
+
+  /// Pluggable algorithm selections. Empty strings select the category default,
+  /// and unknown names cause construction to fail with std::invalid_argument.
+  std::string outlier_algorithm = algorithm_names::kOutlierDefault;
+  std::string fusion_algorithm = algorithm_names::kFusionDefault;
+  std::string filter_algorithm = algorithm_names::kFilterDefault;
+  std::string pdr_algorithm = algorithm_names::kPdrDefault;
+  std::string geofence_algorithm = algorithm_names::kGeofenceDefault;
 };
 
 struct LocationEstimate {
@@ -90,13 +100,14 @@ class LocationEngine {
   LocationEstimate ingest_imu(const ImuSample& sample);
 
   /// Offline smoothing over the recorded filter history (RTS smoother).
-  std::vector<KalmanFilter2D::SmoothedEstimate> smooth() const { return filter_.smooth(); }
+  std::vector<FilterAlgorithm::SmoothedEstimate> smooth() const { return filter_->smooth(); }
 
-  const KalmanFilter2D& filter() const noexcept { return filter_; }
-  const PdrEstimator& pdr() const noexcept { return pdr_; }
-  PdrEstimator& pdr() noexcept { return pdr_; }
+  const FilterAlgorithm& filter() const noexcept { return *filter_; }
+  const PdrAlgorithm& pdr() const noexcept { return *pdr_; }
+  PdrAlgorithm& pdr() noexcept { return *pdr_; }
   const NmeaParser& nmea_parser() const noexcept { return nmea_; }
-  const OutlierDetector& outlier_detector() const noexcept { return outlier_; }
+  const OutlierAlgorithm& outlier_detector() const noexcept { return *outlier_; }
+  const FusionAlgorithm& fusion_algorithm() const noexcept { return *fusion_; }
   const FusionConfig& fusion_config() const noexcept { return config_.fusion; }
   const EngineConfig& config() const noexcept { return config_; }
 
@@ -106,7 +117,7 @@ class LocationEngine {
  private:
   struct GeofenceEntry {
     std::string id;
-    GeofenceMonitor monitor;
+    std::unique_ptr<GeofenceAlgorithm> monitor;
   };
 
   LocationEstimate make_estimate(double timestamp_s) const;
@@ -115,10 +126,10 @@ class LocationEngine {
 
   GeoPoint origin_;
   EngineConfig config_;
-  OutlierDetector outlier_;
-  MultiSourceFusion fusion_;
-  KalmanFilter2D filter_;
-  PdrEstimator pdr_;
+  std::unique_ptr<OutlierAlgorithm> outlier_;
+  std::unique_ptr<FusionAlgorithm> fusion_;
+  std::unique_ptr<FilterAlgorithm> filter_;
+  std::unique_ptr<PdrAlgorithm> pdr_;
   NmeaParser nmea_;
   std::vector<LocalMeasurement> recent_;
   std::vector<GeofenceEntry> geofences_;

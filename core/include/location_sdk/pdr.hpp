@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/types.hpp"
 
 namespace location_sdk {
@@ -46,32 +47,48 @@ struct PdrUpdate {
   double step_frequency_hz = 0.0;  ///< instantaneous frequency from step interval, 0 if no step
 };
 
+/// Pluggable pedestrian dead-reckoning interface.
+class PdrAlgorithm : public Algorithm {
+ public:
+  AlgorithmCategory category() const noexcept override { return AlgorithmCategory::kPdr; }
+  virtual void set_heading(double heading_rad) noexcept = 0;
+  virtual void set_position(const Vec2& position_m) noexcept = 0;
+  virtual void on_magnetometer(double timestamp_s, double heading_rad) noexcept = 0;
+  virtual PdrUpdate update(const ImuSample& sample) = 0;
+  virtual Vec2 position() const noexcept = 0;
+  virtual double heading_rad() const noexcept = 0;
+  virtual double step_count() const noexcept = 0;
+  virtual double gyro_bias_z() const noexcept = 0;
+  virtual const PdrConfig& config() const noexcept = 0;
+};
+
 /// Pedestrian dead reckoning: peak-detection step counter, Weinberg step length,
 /// gyro-integrated heading with stationary bias tracking and optional magnetometer correction.
 ///
 /// Heading convention: azimuth clockwise from North. A unit heading vector is
 /// (East, North) = (sin(h), cos(h)). Since the gyro z axis points up, positive
 /// yaw is counter-clockwise and decreases the azimuth.
-class PdrEstimator {
+class PdrEstimator : public PdrAlgorithm {
  public:
   explicit PdrEstimator(const PdrConfig& config = PdrConfig{});
 
-  void reset() noexcept;
+  const char* name() const noexcept override { return algorithm_names::kPdrDefault; }
+  void reset() noexcept override;
 
   /// Override heading, e.g. from GNSS course or magnetometer at start.
-  void set_heading(double heading_rad) noexcept;
-  void set_position(const Vec2& position_m) noexcept;
+  void set_heading(double heading_rad) noexcept override;
+  void set_position(const Vec2& position_m) noexcept override;
 
   /// Fuse an external magnetometer heading with shortest-arc blending.
-  void on_magnetometer(double timestamp_s, double heading_rad) noexcept;
+  void on_magnetometer(double timestamp_s, double heading_rad) noexcept override;
 
-  PdrUpdate update(const ImuSample& sample);
+  PdrUpdate update(const ImuSample& sample) override;
 
-  Vec2 position() const noexcept { return position_; }
-  double heading_rad() const noexcept { return heading_; }
-  double step_count() const noexcept { return step_count_; }
-  double gyro_bias_z() const noexcept { return gyro_bias_z_; }
-  const PdrConfig& config() const noexcept { return config_; }
+  Vec2 position() const noexcept override { return position_; }
+  double heading_rad() const noexcept override { return heading_; }
+  double step_count() const noexcept override { return step_count_; }
+  double gyro_bias_z() const noexcept override { return gyro_bias_z_; }
+  const PdrConfig& config() const noexcept override { return config_; }
 
  private:
   PdrConfig config_;

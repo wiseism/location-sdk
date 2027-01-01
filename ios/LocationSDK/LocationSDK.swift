@@ -38,6 +38,43 @@ public struct LocationEstimate {
     public let source: PositionSource
 }
 
+public enum AlgorithmCategory: Int32 {
+    case outlier = 0
+    case fusion = 1
+    case filter = 2
+    case pdr = 3
+    case geofence = 4
+}
+
+public struct AlgorithmInfo {
+    public let category: AlgorithmCategory
+    public let name: String
+    public let summary: String
+    public let isDefault: Bool
+}
+
+public struct EnginePlugins {
+    public var outlier: String
+    public var fusion: String
+    public var filter: String
+    public var pdr: String
+    public var geofence: String
+
+    public init(outlier: String = "hampel_speed_gate",
+                fusion: String = "weighted_irls",
+                filter: String = "kalman_cv",
+                pdr: String = "weinberg_pdr",
+                geofence: String = "hysteresis_sdf") {
+        self.outlier = outlier
+        self.fusion = fusion
+        self.filter = filter
+        self.pdr = pdr
+        self.geofence = geofence
+    }
+
+    public static let `default` = EnginePlugins()
+}
+
 public struct GeofenceEvent {
     public let geofenceId: String
     public let type: Int32  // 1 entered, 2 exited
@@ -176,18 +213,79 @@ public final class AttendanceService {
 public final class LocationEngine {
     private var handle: OpaquePointer?
 
-    public init(origin: GeoOrigin) {
+    public init(origin: GeoOrigin, plugins: EnginePlugins = .default) {
         let point = ls_geo_point(latitude_deg: origin.latitude,
                                  longitude_deg: origin.longitude,
                                  altitude_m: origin.altitude)
         var originCopy = point
-        handle = ls_engine_create(&originCopy)
+        handle = withUnsafePointer(to: &originCopy) { originPtr in
+            plugins.outlier.withCString { outlier in
+                plugins.fusion.withCString { fusion in
+                    plugins.filter.withCString { filter in
+                        plugins.pdr.withCString { pdr in
+                            plugins.geofence.withCString { geofence in
+                                ls_engine_create_with_plugin_names(originPtr, nil, outlier, fusion, filter,
+                                                                   pdr, geofence)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     deinit {
         if let handle = handle {
             ls_engine_destroy(handle)
         }
+    }
+
+    public var isValid: Bool { handle != nil }
+
+    /// Active plugin names resolved by the native engine, or nil for an invalid engine.
+    public func activePlugins() -> EnginePlugins? {
+        guard let handle = handle else { return nil }
+        guard let outlier = Self.pluginName(handle, category: .outlier),
+              let fusion = Self.pluginName(handle, category: .fusion),
+              let filter = Self.pluginName(handle, category: .filter),
+              let pdr = Self.pluginName(handle, category: .pdr),
+              let geofence = Self.pluginName(handle, category: .geofence) else {
+            return nil
+        }
+        return EnginePlugins(outlier: outlier, fusion: fusion, filter: filter, pdr: pdr,
+                             geofence: geofence)
+    }
+
+    /// Discovery for all built-in and registered algorithm plugins.
+    public static func availableAlgorithms() -> [AlgorithmInfo] {
+        let count = Int(ls_algorithm_count())
+        guard count > 0 else { return [] }
+        var buffer = [ls_algorithm_info](repeating: ls_algorithm_info(), count: count)
+        let written = buffer.withUnsafeMutableBufferPointer { pointer in
+            Int(ls_algorithm_list(pointer.baseAddress, Int32(count)))
+        }
+        return (0..<min(written, count)).map { index in
+            var info = buffer[index]
+            var nameStorage = info.name
+            var summaryStorage = info.description
+            let name = fixedCString(&nameStorage)
+            let summary = fixedCString(&summaryStorage)
+            return AlgorithmInfo(
+                category: AlgorithmCategory(rawValue: info.category) ?? .outlier,
+                name: name,
+                summary: summary,
+                isDefault: info.is_default != 0
+            )
+        }
+    }
+
+    private static func pluginName(_ handle: OpaquePointer, category: AlgorithmCategory) -> String? {
+        var buffer = [CChar](repeating: 0, count: 64)
+        let ok: Int32 = buffer.withUnsafeMutableBufferPointer { pointer in
+            ls_engine_plugin_name(handle, category.rawValue, pointer.baseAddress, Int32(pointer.count))
+        }
+        guard ok == 1 else { return nil }
+        return String(cString: buffer)
     }
 
     @discardableResult

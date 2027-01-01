@@ -1,11 +1,13 @@
 #include "location_sdk/c_api.h"
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "test_framework.hpp"
 
 TEST_CASE(c_api_version_and_lifecycle) {
-  CHECK(std::strcmp(ls_version(), "0.1.0") == 0);
+  CHECK(std::strcmp(ls_version(), "0.2.0") == 0);
   const ls_geo_point origin{31.8206, 117.2272, 30.0};
   ls_engine* engine = ls_engine_create(&origin);
   CHECK(engine != nullptr);
@@ -92,6 +94,75 @@ TEST_CASE(c_api_polygon_nmea_and_imu) {
   ls_estimate imu_est;
   CHECK_EQ(ls_engine_ingest_imu(engine, 1.0, 0.0, 0.0, 9.80665, 0.0, 0.0, 0.0, &imu_est), 1);
   ls_engine_destroy(engine);
+}
+
+TEST_CASE(c_api_algorithm_registry_and_plugin_selection) {
+  const int count = ls_algorithm_count();
+  CHECK_GE(count, 10);
+  std::vector<ls_algorithm_info> infos(static_cast<std::size_t>(count));
+  CHECK_EQ(ls_algorithm_list(infos.data(), count), count);
+
+  bool found_filter_default = false;
+  bool found_instant_geofence = false;
+  for (const auto& info : infos) {
+    if (info.category == LS_ALGORITHM_FILTER && std::string(info.name) == "kalman_cv" &&
+        info.is_default == 1) {
+      found_filter_default = true;
+    }
+    if (info.category == LS_ALGORITHM_GEOFENCE && std::string(info.name) == "instant_geofence" &&
+        info.is_default == 0) {
+      found_instant_geofence = true;
+    }
+  }
+  CHECK(found_filter_default);
+  CHECK(found_instant_geofence);
+  CHECK_EQ(ls_algorithm_exists(LS_ALGORITHM_OUTLIER, "speed_gate"), 1);
+  CHECK_EQ(ls_algorithm_exists(LS_ALGORITHM_OUTLIER, "no_such_algorithm"), 0);
+  CHECK_EQ(ls_algorithm_exists(99, "kalman_cv"), 0);
+  CHECK(std::strcmp(ls_algorithm_default_name(LS_ALGORITHM_FUSION), "weighted_irls") == 0);
+  CHECK(ls_algorithm_default_name(99) == nullptr);
+
+  const ls_geo_point origin{31.8206, 117.2272, 30.0};
+  ls_engine* engine = ls_engine_create_with_plugin_names(
+      &origin, nullptr, "speed_gate", "weighted_mean", "kalman_cv_fixed_q", "fixed_stride_pdr",
+      "instant_geofence");
+  CHECK(engine != nullptr);
+  if (engine != nullptr) {
+    char name[48];
+    CHECK_EQ(ls_engine_plugin_name(engine, LS_ALGORITHM_OUTLIER, name, sizeof(name)), 1);
+    CHECK_EQ(std::string(name), std::string("speed_gate"));
+    CHECK_EQ(ls_engine_plugin_name(engine, LS_ALGORITHM_FUSION, name, sizeof(name)), 1);
+    CHECK_EQ(std::string(name), std::string("weighted_mean"));
+    CHECK_EQ(ls_engine_plugin_name(engine, LS_ALGORITHM_FILTER, name, sizeof(name)), 1);
+    CHECK_EQ(std::string(name), std::string("kalman_cv_fixed_q"));
+    CHECK_EQ(ls_engine_plugin_name(engine, LS_ALGORITHM_PDR, name, sizeof(name)), 1);
+    CHECK_EQ(std::string(name), std::string("fixed_stride_pdr"));
+    CHECK_EQ(ls_engine_plugin_name(engine, LS_ALGORITHM_GEOFENCE, name, sizeof(name)), 1);
+    CHECK_EQ(std::string(name), std::string("instant_geofence"));
+    CHECK_EQ(ls_engine_plugin_name(engine, 99, name, sizeof(name)), 0);
+
+    ls_estimate est;
+    std::memset(&est, 0, sizeof(est));
+    CHECK_EQ(ls_engine_ingest(engine, 0.0, 31.8206, 117.2272, 30.0, 5.0, LS_SOURCE_GNSS, 1.0, &est), 1);
+    CHECK(est.valid);
+    CHECK(est.measurement_accepted);
+  }
+  ls_engine_destroy(engine);
+
+  // NULL/empty names select defaults.
+  engine = ls_engine_create_with_plugin_names(&origin, nullptr, nullptr, "", nullptr, "", nullptr);
+  CHECK(engine != nullptr);
+  if (engine != nullptr) {
+    char name[48];
+    CHECK_EQ(ls_engine_plugin_name(engine, LS_ALGORITHM_FILTER, name, sizeof(name)), 1);
+    CHECK_EQ(std::string(name), std::string("kalman_cv"));
+  }
+  ls_engine_destroy(engine);
+
+  ls_engine* bad = ls_engine_create_with_plugin_names(&origin, nullptr, "missing_plugin", nullptr,
+                                                      nullptr, nullptr, nullptr);
+  CHECK(bad == nullptr);
+  CHECK(std::strstr(ls_last_error(), "missing_plugin") != nullptr);
 }
 
 TEST_CASE(c_api_attendance_check_in) {
