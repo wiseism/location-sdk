@@ -20,7 +20,10 @@ from attendance_server import (  # noqa: E402
     AttendanceHTTPServer,
     INTEGRITY_DEVELOPER_OPTIONS,
     INTEGRITY_MOCK_LOCATION,
+    INTEGRITY_MOCK_TIME,
+    INTEGRITY_VPN_OR_PROXY,
     sign_request,
+    verify_receipt,
 )
 
 SECRET = "test-secret"
@@ -38,8 +41,11 @@ def make_payload(
     nonce: str = "nonce-00000001",
     integrity_flags: int = 0,
     trust: float = 1.0,
+    gnss_wifi_imu_consistent: Any = None,
+    server_time_verified: Any = None,
+    integrity_policy: Any = None,
 ) -> Dict[str, Any]:
-    return {
+    payload: Dict[str, Any] = {
         "user_id": user_id,
         "office_id": office_id,
         "latitude": latitude,
@@ -49,19 +55,29 @@ def make_payload(
         "nonce": nonce,
         "integrity_flags": integrity_flags,
         "trust": trust,
-        "signature": sign_request(
-            SECRET,
-            user_id,
-            office_id,
-            latitude,
-            longitude,
-            accuracy_m,
-            timestamp_s,
-            nonce,
-            integrity_flags,
-            trust,
-        ),
     }
+    if gnss_wifi_imu_consistent is not None:
+        payload["gnss_wifi_imu_consistent"] = gnss_wifi_imu_consistent
+    if server_time_verified is not None:
+        payload["server_time_verified"] = server_time_verified
+    if integrity_policy is not None:
+        payload["integrity_policy"] = integrity_policy
+    payload["signature"] = sign_request(
+        SECRET,
+        user_id,
+        office_id,
+        latitude,
+        longitude,
+        accuracy_m,
+        timestamp_s,
+        nonce,
+        integrity_flags,
+        trust,
+        gnss_wifi_imu_consistent,
+        server_time_verified,
+        integrity_policy,
+    )
+    return payload
 
 
 class GatewayTest(unittest.TestCase):
@@ -151,6 +167,65 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(status, 422)
         self.assertEqual(body["result"], "INVALID_MEASUREMENT")
         self.assertEqual(body["reason"], "invalid_accuracy")
+
+    def test_vpn_and_mock_time_audited_by_default(self) -> None:
+        payload = make_payload(integrity_flags=INTEGRITY_VPN_OR_PROXY, nonce="nonce-vpn-001")
+        status, body = self.gateway.check_in(payload)
+        self.assertEqual(status, 200)
+        self.assertTrue(body["success"])
+        self.assertEqual(body["integrity"], "vpn_or_proxy")
+        self.assertAlmostEqual(body["integrity_risk_score"], 0.2, places=6)
+        payload = make_payload(integrity_flags=INTEGRITY_MOCK_TIME, nonce="nonce-time-01")
+        status, body = self.gateway.check_in(payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["integrity"], "mock_time")
+
+    def test_strict_policy_blocks_audit_only_flags(self) -> None:
+        payload = make_payload(
+            integrity_flags=INTEGRITY_DEVELOPER_OPTIONS,
+            nonce="nonce-strict-1",
+            integrity_policy="strict",
+        )
+        status, body = self.gateway.check_in(payload)
+        self.assertEqual(status, 403)
+        self.assertEqual(body["error"], "integrity_violation")
+        self.assertEqual(body["reason"], "developer_options")
+        self.assertAlmostEqual(body["integrity_risk_score"], 0.2, places=6)
+
+    def test_inconsistent_sources_rejected(self) -> None:
+        payload = make_payload(
+            gnss_wifi_imu_consistent=False, nonce="nonce-inconsistent-1"
+        )
+        status, body = self.gateway.check_in(payload)
+        self.assertEqual(status, 403)
+        self.assertEqual(body["result"], "REJECTED_INTEGRITY")
+        self.assertEqual(body["reason"], "inconsistent_sources")
+        self.assertAlmostEqual(body["integrity_risk_score"], 0.4, places=6)
+
+    def test_strict_policy_requires_server_time(self) -> None:
+        payload = make_payload(
+            server_time_verified=False, nonce="nonce-servertime-1", integrity_policy="strict"
+        )
+        status, body = self.gateway.check_in(payload)
+        self.assertEqual(status, 403)
+        self.assertEqual(body["reason"], "unverified_server_time")
+        # Default policy accepts unverified client time but audits it.
+        payload = make_payload(server_time_verified=False, nonce="nonce-servertime-2")
+        status, body = self.gateway.check_in(payload)
+        self.assertEqual(status, 200)
+        self.assertTrue(body["success"])
+        self.assertAlmostEqual(body["integrity_risk_score"], 0.2, places=6)
+
+    def test_receipt_signature_verifies(self) -> None:
+        status, body = self.gateway.check_in(make_payload(nonce="nonce-receipt-1"))
+        self.assertEqual(status, 200)
+        self.assertTrue(verify_receipt(SECRET, body["receipt_payload"], body["receipt"]))
+        fields = dict(body["receipt_payload"])
+        fields["result"] = "OUTSIDE"
+        self.assertFalse(verify_receipt(SECRET, fields, body["receipt"]))
+        records = self.gateway.list_records("U1001")["records"]
+        self.assertEqual(records[0]["receipt"], body["receipt"])
+        self.assertAlmostEqual(records[0]["integrity_risk_score"], 0.0, places=6)
 
     def test_rate_limit(self) -> None:
         for i in range(5):

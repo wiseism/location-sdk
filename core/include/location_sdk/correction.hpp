@@ -39,6 +39,9 @@ class CorrectionAlgorithm : public Algorithm {
   virtual bool correct(const PositionMeasurement& input, const GeoPoint& origin,
                        PositionMeasurement* output, CorrectionOutcome* outcome) const = 0;
   virtual const CorrectionConfig& config() const noexcept = 0;
+  /// Optional runtime reconfiguration used by RTK/NRTK streams. Returns false
+  /// when the plugin does not support live updates.
+  virtual bool update_config(const CorrectionConfig& /*config*/) { return false; }
 };
 
 /// Default pass-through plugin: keeps raw GNSS measurements unchanged.
@@ -65,6 +68,7 @@ class EnuBiasCorrection : public CorrectionAlgorithm {
   bool correct(const PositionMeasurement& input, const GeoPoint& origin,
                PositionMeasurement* output, CorrectionOutcome* outcome) const override;
   const CorrectionConfig& config() const noexcept override { return config_; }
+  bool update_config(const CorrectionConfig& config) override;
 
  private:
   CorrectionConfig config_;

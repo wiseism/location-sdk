@@ -21,11 +21,21 @@ bool is_network_source(PositionSource source) noexcept {
 
 StrictSourcePolicy::StrictSourcePolicy(const SourcePolicyConfig& config) : config_(config) {}
 
+bool StrictSourcePolicy::update_config(const SourcePolicyConfig& config) {
+  config_ = config;
+  return true;
+}
+
 SourcePolicyDecision StrictSourcePolicy::evaluate(const SourcePolicyInput& /*input*/) const {
   return SourcePolicyDecision{};
 }
 
 NetworkFallbackPolicy::NetworkFallbackPolicy(const SourcePolicyConfig& config) : config_(config) {}
+
+bool NetworkFallbackPolicy::update_config(const SourcePolicyConfig& config) {
+  config_ = config;
+  return true;
+}
 
 SourcePolicyDecision NetworkFallbackPolicy::evaluate(const SourcePolicyInput& input) const {
   SourcePolicyDecision decision;

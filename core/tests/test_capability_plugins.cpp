@@ -355,3 +355,139 @@ TEST_CASE(c_api_extended_plugins_barometer_and_integrity) {
   CHECK_EQ(std::string(attendance.status), std::string("REJECTED_INTEGRITY"));
   CHECK_GT(attendance.integrity_risk_score, 0.0);
 }
+
+TEST_CASE(indoor_fingerprint_plugin_and_map_poi_protocol) {
+  IndoorConfig config;
+  config.fingerprint_zones.push_back(FingerprintZone{"wifi-2f", "2F", 2, true, 0.95});
+  FingerprintIndoor plugin(config);
+  EnvironmentSample sample;
+  sample.timestamp_s = 1.0;
+  sample.fingerprint_key = "wifi-2f";
+  IndoorState state;
+  CHECK(plugin.update(sample, &state));
+  CHECK(state.valid);
+  CHECK(state.floor_known);
+  CHECK_EQ(state.floor, 2);
+  CHECK_EQ(state.floor_id, std::string("2F"));
+  CHECK(state.indoor);
+  CHECK_NEAR(state.indoor_confidence, 0.95, 1e-9);
+  CHECK_EQ(state.source, std::string("fingerprint"));
+
+  sample.fingerprint_key = "unknown-key";
+  CHECK(!plugin.update(sample, &state));
+  CHECK_EQ(plugin.state().floor, 2);
+
+  IndoorMap map;
+  CHECK(map.add_floor("1F", 1, "Lobby"));
+  CHECK(map.add_floor("2F", 2, "Office"));
+  CHECK(!map.add_floor("2F", 3, "Duplicate floor id"));
+  IndoorPoi poi;
+  poi.id = "room-201";
+  poi.name = "Meeting Room 201";
+  poi.floor_id = "2F";
+  poi.category = "meeting_room";
+  poi.floor = 2;
+  poi.position_m = Vec2{10.0, 5.0};
+  CHECK(map.add_poi(poi));
+  CHECK(!map.add_poi(poi));
+  CHECK_EQ(map.floor_count(), 2u);
+  CHECK_EQ(map.poi_count(), 1u);
+  CHECK(map.find_poi("room-201") != nullptr);
+  CHECK(map.nearest_poi(Vec2{12.0, 5.0}, 2, 5.0) != nullptr);
+  CHECK_EQ(std::string(map.nearest_poi(Vec2{12.0, 5.0}, 2, 5.0)->id), std::string("room-201"));
+  CHECK(map.nearest_poi(Vec2{12.0, 5.0}, 1, 5.0) == nullptr);
+  CHECK(map.nearest_poi(Vec2{100.0, 5.0}, 2, 5.0) == nullptr);
+  CHECK_EQ(map.pois_on_floor(2).size(), 1u);
+  CHECK(map.remove_poi("room-201"));
+  CHECK(map.find_poi("room-201") == nullptr);
+}
+
+TEST_CASE(runtime_reconfiguration_calibration_and_c_api_ex) {
+  const GeoPoint origin{31.8206, 117.2272, 30.0};
+  EngineConfig cfg;
+  cfg.correction_algorithm = algorithm_names::kCorrectionEnuBias;
+  cfg.correction.east_offset_m = 5.0;
+  cfg.indoor_algorithm = algorithm_names::kIndoorBarometricFloor;
+  cfg.indoor.reference_pressure_hpa = 1013.25;
+  cfg.indoor.floor_height_m = 3.0;
+  LocationEngine engine(origin, cfg);
+  CHECK(engine.update_correction_config(CorrectionConfig{2.0, 1.0, 0.0, 1.0}));
+  const LocationEstimate est = engine.ingest(measurement_at(origin, 0.0, 0.0, 0.0, 10.0));
+  CHECK_NEAR(est.position_m.x, 2.0, 0.1);
+
+  const double upper_pressure = pressure_for_relative_altitude(1013.25, 9.0);
+  EnvironmentSample sample;
+  sample.timestamp_s = 0.0;
+  sample.has_pressure = true;
+  sample.pressure_hpa = upper_pressure;
+  IndoorState floor_state = engine.ingest_environment(sample);
+  CHECK(floor_state.valid);
+  CHECK_EQ(floor_state.floor, 3);
+  CHECK(engine.calibrate_barometer(upper_pressure));
+  floor_state = engine.ingest_environment(sample);
+  CHECK_EQ(floor_state.floor, 0);
+
+  ls_extended_engine_config extended{};
+  extended.correction = "enu_bias_correction";
+  extended.source_policy = "network_fallback_policy";
+  extended.indoor = "barometric_floor_indoor";
+  extended.correction_east_m = 3.0;
+  extended.correction_north_m = 0.0;
+  extended.correction_accuracy_scale = 1.0;
+  extended.source_fallback_after_s = 2.5;
+  extended.source_network_trust_scale = 0.7;
+  extended.source_network_accuracy_scale = 1.8;
+  extended.allow_network_sources = 1;
+  extended.indoor_reference_pressure_hpa = 1013.25;
+  extended.indoor_floor_height_m = 3.0;
+  extended.indoor_pressure_hysteresis_hpa = 0.05;
+  const ls_geo_point c_origin{31.8206, 117.2272, 30.0};
+  ls_engine* c_engine = ls_engine_create_ex(&c_origin, &extended);
+  CHECK(c_engine != nullptr);
+  if (c_engine != nullptr) {
+    ls_estimate out;
+    CHECK_EQ(ls_engine_ingest(c_engine, 0.0, 31.8206, 117.2272, 30.0, 10.0, LS_SOURCE_GNSS, 1.0, &out), 1);
+    CHECK(out.measurement_accepted);
+    CHECK_NEAR(out.east_m, 3.0, 0.1);
+    CHECK_EQ(ls_engine_set_correction(c_engine, 6.0, 0.0, 0.0, 1.0), 1);
+    ls_engine_reset(c_engine);
+    CHECK_EQ(ls_engine_ingest(c_engine, 0.0, 31.8206, 117.2272, 30.0, 10.0, LS_SOURCE_GNSS, 1.0, &out), 1);
+    CHECK_NEAR(out.east_m, 6.0, 0.1);
+    CHECK_EQ(ls_engine_set_source_policy(c_engine, 4.0, 0.6, 1.2, 1), 1);
+
+    const double pressure = pressure_for_relative_altitude(1013.25, 6.0);
+    ls_indoor_state indoor;
+    CHECK_EQ(ls_engine_ingest_barometer(c_engine, 0.0, pressure, 1, &indoor), 1);
+    CHECK(indoor.valid);
+    CHECK_EQ(indoor.floor, 2);
+    CHECK_EQ(ls_engine_calibrate_barometer(c_engine, pressure), 1);
+    CHECK_EQ(ls_engine_ingest_barometer(c_engine, 1.0, pressure, 1, &indoor), 1);
+    CHECK_EQ(indoor.floor, 0);
+    CHECK_EQ(ls_engine_ingest_fingerprint(c_engine, 2.0, "wifi-1f", &indoor), 1);
+    CHECK_EQ(indoor.floor, 0);
+  }
+  ls_engine_destroy(c_engine);
+
+  ls_attendance_result attendance;
+  CHECK_EQ(ls_attendance_check_in_ex2(&c_origin, "Hefei HQ", 50.0, "U1001", &c_origin, 1700000000.0,
+                                      "", 5.0, LS_SOURCE_GNSS, 1.0, LS_INTEGRITY_OK, 0, 1, "",
+                                      nullptr, &attendance),
+           1);
+  CHECK_EQ(std::string(attendance.status), std::string("REJECTED_INTEGRITY"));
+  CHECK_EQ(std::string(attendance.reason), std::string("inconsistent_sources"));
+
+  CHECK_EQ(ls_attendance_check_in_ex2(&c_origin, "Hefei HQ", 50.0, "U1001", &c_origin, 1700000000.0,
+                                      "", 5.0, LS_SOURCE_GNSS, 1.0, LS_INTEGRITY_OK, 1, 0, "",
+                                      "strict_integrity", &attendance),
+           1);
+  CHECK_EQ(std::string(attendance.status), std::string("REJECTED_INTEGRITY"));
+  CHECK_EQ(std::string(attendance.reason), std::string("unverified_server_time"));
+
+  ls_integrity_decision strict_decision;
+  CHECK_EQ(ls_integrity_evaluate_ex(LS_INTEGRITY_VPN_OR_PROXY, 0.9, 1, 1, 0.8, 0,
+                                    "strict_integrity", &strict_decision),
+           1);
+  CHECK_EQ(strict_decision.allowed, 0);
+  CHECK_EQ(std::string(strict_decision.integrity), std::string("vpn_or_proxy"));
+  CHECK_GT(strict_decision.risk_score, 0.0);
+}

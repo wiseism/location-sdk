@@ -10,12 +10,56 @@ data class GeoPoint(
 /** Local East/North coordinates in meters. */
 data class Vec2(val eastM: Double, val northM: Double)
 
+data class CorrectionConfig(
+    val eastOffsetM: Double = 0.0,
+    val northOffsetM: Double = 0.0,
+    val upOffsetM: Double = 0.0,
+    val accuracyScale: Double = 1.0
+)
+
+data class SourcePolicyConfig(
+    val fallbackAfterS: Double = 3.0,
+    val networkTrustScale: Double = 0.85,
+    val networkAccuracyScale: Double = 1.5,
+    val allowNetworkSources: Boolean = true
+)
+
+data class IndoorConfig(
+    val referencePressureHpa: Double = 1013.25,
+    val floorHeightM: Double = 3.0,
+    val pressureHysteresisHpa: Double = 0.05
+)
+
+data class IndoorState(
+    val valid: Boolean,
+    val floorKnown: Boolean,
+    val floor: Int,
+    val floorId: String,
+    val indoor: Boolean,
+    val indoorConfidence: Double,
+    val relativeAltitudeM: Double,
+    val pressureHpa: Double,
+    val source: String
+)
+
+data class IntegrityDecision(
+    val allowed: Boolean,
+    val riskScore: Double,
+    val integrity: String,
+    val reason: String,
+    val observedFlags: Int,
+    val blockingFlags: Int
+)
+
 data class ClientConfig(
     val origin: GeoPoint,
     val plugins: EnginePlugins = EnginePlugins.default,
     val enablePdr: Boolean = false,
     val fusionWindowS: Double = 0.75,
-    val gnssGapPdrAfterS: Double = 3.0
+    val gnssGapPdrAfterS: Double = 3.0,
+    val correction: CorrectionConfig = CorrectionConfig(),
+    val sourcePolicy: SourcePolicyConfig = SourcePolicyConfig(),
+    val indoor: IndoorConfig = IndoorConfig()
 )
 
 data class LocationSample(
@@ -48,7 +92,8 @@ data class FenceOptions(
 data class AttendanceConfig(
     val office: GeoPoint,
     val radiusM: Double = 50.0,
-    val officeName: String = ""
+    val officeName: String = "",
+    val integrityAlgorithm: String = ""
 )
 
 data class AttendanceRequest(
@@ -60,7 +105,10 @@ data class AttendanceRequest(
     val source: Int = PositionSource.GNSS,
     val trust: Double = 1.0,
     val integrityFlags: Int = 0,
-    val addressText: String = ""
+    val addressText: String = "",
+    val gnssWifiImuConsistent: Boolean = true,
+    val serverTimeVerified: Boolean = true,
+    val integrityAlgorithm: String = ""
 )
 
 data class AttendanceResult(
@@ -78,8 +126,40 @@ data class AttendanceResult(
     val longitudeDeg: Double,
     val altitudeM: Double,
     val integrity: String,
-    val plainText: String
+    val plainText: String,
+    val integrityRiskScore: Double = 0.0
 )
+
+internal fun parseIndoorState(line: String?): IndoorState? {
+    if (line.isNullOrBlank()) return null
+    val cols = line.split('\t')
+    if (cols.size < 9) return null
+    return IndoorState(
+        valid = cols[0] == "1",
+        floorKnown = cols[1] == "1",
+        floor = cols[2].toIntOrNull() ?: 0,
+        floorId = cols[3],
+        indoor = cols[4] == "1",
+        indoorConfidence = cols[5].toDoubleOrNull() ?: 0.0,
+        relativeAltitudeM = cols[6].toDoubleOrNull() ?: 0.0,
+        pressureHpa = cols[7].toDoubleOrNull() ?: 0.0,
+        source = cols[8]
+    )
+}
+
+internal fun parseIntegrityDecision(line: String?): IntegrityDecision? {
+    if (line.isNullOrBlank()) return null
+    val cols = line.split('\t', limit = 6)
+    if (cols.size < 6) return null
+    return IntegrityDecision(
+        allowed = cols[0] == "1",
+        riskScore = cols[1].toDoubleOrNull() ?: 0.0,
+        observedFlags = cols[2].toIntOrNull() ?: 0,
+        blockingFlags = cols[3].toIntOrNull() ?: 0,
+        integrity = cols[4],
+        reason = cols[5]
+    )
+}
 
 internal fun parseEstimate(values: DoubleArray): LocationEstimate? {
     if (values.size < 17) return null
@@ -113,21 +193,44 @@ object LocationSdk {
     fun availableAlgorithms(): List<AlgorithmInfo> = LocationEngine.availableAlgorithms()
 
     fun defaultPlugins(): EnginePlugins {
-        val parts = NativeEngine.nativeDefaultPlugins().split('\n')
-        if (parts.size < 5 || parts.any { it.isBlank() }) return EnginePlugins.default
-        return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4])
+        val parts = NativeEngine.nativeDefaultPluginsV2().split('\n')
+        if (parts.size < 8 || parts.any { it.isBlank() }) return EnginePlugins.default
+        return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4],
+            parts[5], parts[6], parts[7])
     }
 
     /** Returns null when configuration or native engine creation fails; inspect lastError(). */
     fun createClient(config: ClientConfig): LocationClient? {
-        val handle = NativeEngine.nativeCreateWithConfig(
+        val handle = NativeEngine.nativeCreateWithExtendedConfig(
             config.origin.latitudeDeg, config.origin.longitudeDeg, config.origin.altitudeM,
             config.enablePdr, config.fusionWindowS, config.gnssGapPdrAfterS,
             config.plugins.outlier, config.plugins.fusion, config.plugins.filter,
-            config.plugins.pdr, config.plugins.geofence
+            config.plugins.pdr, config.plugins.geofence,
+            config.plugins.correction, config.plugins.sourcePolicy, config.plugins.indoor,
+            config.correction.eastOffsetM, config.correction.northOffsetM,
+            config.correction.upOffsetM, config.correction.accuracyScale,
+            config.sourcePolicy.fallbackAfterS, config.sourcePolicy.networkTrustScale,
+            config.sourcePolicy.networkAccuracyScale, config.sourcePolicy.allowNetworkSources,
+            config.indoor.referencePressureHpa, config.indoor.floorHeightM,
+            config.indoor.pressureHysteresisHpa
         )
         return if (handle == 0L) null else LocationClient(handle)
     }
+
+    fun integrityEvaluate(
+        integrityFlags: Int,
+        trust: Double,
+        gnssWifiImuConsistent: Boolean = true,
+        serverTimeVerified: Boolean = true,
+        minTrust: Double = 0.5,
+        blockingFlags: Int = 0,
+        algorithmName: String = ""
+    ): IntegrityDecision? = parseIntegrityDecision(
+        NativeEngine.nativeIntegrityEvaluate(
+            integrityFlags, trust, gnssWifiImuConsistent, serverTimeVerified,
+            minTrust, blockingFlags, algorithmName
+        )
+    )
 
     fun createAttendanceService(config: AttendanceConfig): AttendanceService = AttendanceService(config)
 }
@@ -140,14 +243,50 @@ class LocationClient internal constructor(private var handle: Long) : AutoClosea
     val activePlugins: EnginePlugins?
         get() {
             if (handle == 0L) return null
-            val parts = NativeEngine.nativePluginNames(handle).split('\n')
-            if (parts.size < 5) return null
-            return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4])
+            val parts = NativeEngine.nativePluginNamesV2(handle).split('\n')
+            if (parts.size < 8) return null
+            return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4],
+                parts[5], parts[6], parts[7])
         }
 
     fun reset() {
         if (handle != 0L) NativeEngine.nativeReset(handle)
     }
+
+    fun setCorrection(config: CorrectionConfig): Boolean {
+        if (handle == 0L) return false
+        return NativeEngine.nativeSetCorrection(
+            handle, config.eastOffsetM, config.northOffsetM, config.upOffsetM, config.accuracyScale
+        )
+    }
+
+    fun setSourcePolicy(config: SourcePolicyConfig): Boolean {
+        if (handle == 0L) return false
+        return NativeEngine.nativeSetSourcePolicy(
+            handle, config.fallbackAfterS, config.networkTrustScale,
+            config.networkAccuracyScale, config.allowNetworkSources
+        )
+    }
+
+    fun calibrateBarometer(referencePressureHpa: Double): Boolean {
+        if (handle == 0L) return false
+        return NativeEngine.nativeCalibrateBarometer(handle, referencePressureHpa)
+    }
+
+    fun ingestBarometer(timestampS: Double, pressureHpa: Double, indoorHint: Int = -1): IndoorState? {
+        if (handle == 0L) return null
+        return parseIndoorState(
+            NativeEngine.nativeIngestBarometer(handle, timestampS, pressureHpa, indoorHint)
+        )
+    }
+
+    fun ingestFingerprint(timestampS: Double, fingerprintKey: String): IndoorState? {
+        if (handle == 0L) return null
+        return parseIndoorState(NativeEngine.nativeIngestFingerprint(handle, timestampS, fingerprintKey))
+    }
+
+    val indoorState: IndoorState?
+        get() = if (handle == 0L) null else parseIndoorState(NativeEngine.nativeIndoorState(handle))
 
     fun ingest(sample: LocationSample): LocationEstimate? {
         if (handle == 0L) return null
@@ -243,14 +382,16 @@ class LocationClient internal constructor(private var handle: Long) : AutoClosea
 /** Stateless attendance check-in facade aligned with C++/iOS/H5 AttendanceService. */
 class AttendanceService(val config: AttendanceConfig) {
     fun checkIn(request: AttendanceRequest): AttendanceResult? {
-        val fields = NativeEngine.nativeAttendanceCheckIn(
+        val fields = NativeEngine.nativeAttendanceCheckInEx2(
             config.office.latitudeDeg, config.office.longitudeDeg, config.office.altitudeM,
             config.radiusM, config.officeName, request.userId,
             request.position.latitudeDeg, request.position.longitudeDeg, request.position.altitudeM,
             request.timestampS, request.timestampText, request.accuracyM, request.source,
-            request.trust, request.integrityFlags, request.addressText
+            request.trust, request.integrityFlags, request.gnssWifiImuConsistent,
+            request.serverTimeVerified, request.addressText,
+            request.integrityAlgorithm.ifEmpty { config.integrityAlgorithm }
         )
-        if (fields.size < 15) return null
+        if (fields.size < 16) return null
         return AttendanceResult(
             success = fields[0] == "1",
             status = fields[1],
@@ -266,7 +407,8 @@ class AttendanceService(val config: AttendanceConfig) {
             longitudeDeg = fields[11].toDoubleOrNull() ?: 0.0,
             altitudeM = fields[12].toDoubleOrNull() ?: 0.0,
             integrity = fields[13],
-            plainText = fields[14]
+            plainText = fields[14],
+            integrityRiskScore = fields[15].toDoubleOrNull() ?: 0.0
         )
     }
 }

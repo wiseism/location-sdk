@@ -46,4 +46,13 @@ bool EnuBiasCorrection::correct(const PositionMeasurement& input, const GeoPoint
   return true;
 }
 
+bool EnuBiasCorrection::update_config(const CorrectionConfig& config) {
+  if (!std::isfinite(config.east_offset_m) || !std::isfinite(config.north_offset_m) ||
+      !std::isfinite(config.up_offset_m) || !valid_scale(config.accuracy_scale)) {
+    return false;
+  }
+  config_ = config;
+  return true;
+}
+
 }  // namespace location_sdk

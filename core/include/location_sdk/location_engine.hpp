@@ -112,6 +112,12 @@ class LocationEngine {
   /// configured indoor plugin. Returns the latest indoor/floor state.
   IndoorState ingest_environment(const EnvironmentSample& sample);
   const IndoorState& indoor_state() const noexcept { return indoor_state_; }
+  /// Runtime configuration updates used by NRTK/correction streams and network
+  /// policy tuning. Return false when the active plugin does not support it.
+  bool update_correction_config(const CorrectionConfig& config);
+  bool update_source_policy_config(const SourcePolicyConfig& config);
+  /// Calibrate the active indoor plugin with a known reference pressure (hPa).
+  bool calibrate_barometer(double reference_pressure_hpa);
 
   /// Offline smoothing over the recorded filter history (RTS smoother).
   std::vector<FilterAlgorithm::SmoothedEstimate> smooth() const { return filter_->smooth(); }

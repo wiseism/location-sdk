@@ -1,6 +1,7 @@
 #include "location_sdk/c_api.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -172,6 +173,8 @@ void fill_indoor_state(const location_sdk::IndoorState& src, ls_indoor_state* ds
   dst->indoor_confidence = src.indoor_confidence;
   dst->relative_altitude_m = src.relative_altitude_m;
   dst->pressure_hpa = src.pressure_hpa;
+  copy_cstr(dst->floor_id, src.floor_id);
+  copy_cstr(dst->source, src.source);
 }
 
 }  // namespace
@@ -249,6 +252,82 @@ ls_engine* ls_engine_create_with_plugin_names_v2(const ls_geo_point* origin,
   cfg.source_policy_algorithm = optional_cstr(source_policy);
   cfg.indoor_algorithm = optional_cstr(indoor);
   return create_engine(origin, cfg);
+}
+
+ls_engine* ls_engine_create_ex(const ls_geo_point* origin, const ls_extended_engine_config* config) {
+  clear_last_error();
+  if (config == nullptr) return create_engine(origin, location_sdk::EngineConfig{});
+  location_sdk::EngineConfig cfg = make_engine_config(&config->base);
+  cfg.outlier_algorithm = optional_cstr(config->outlier);
+  cfg.fusion_algorithm = optional_cstr(config->fusion);
+  cfg.filter_algorithm = optional_cstr(config->filter);
+  cfg.pdr_algorithm = optional_cstr(config->pdr);
+  cfg.geofence_algorithm = optional_cstr(config->geofence);
+  cfg.correction_algorithm = optional_cstr(config->correction);
+  cfg.source_policy_algorithm = optional_cstr(config->source_policy);
+  cfg.indoor_algorithm = optional_cstr(config->indoor);
+
+  cfg.correction.east_offset_m = config->correction_east_m;
+  cfg.correction.north_offset_m = config->correction_north_m;
+  cfg.correction.up_offset_m = config->correction_up_m;
+  if (config->correction_accuracy_scale > 0.0 && std::isfinite(config->correction_accuracy_scale)) {
+    cfg.correction.accuracy_scale = config->correction_accuracy_scale;
+  }
+  if (config->source_fallback_after_s > 0.0 && std::isfinite(config->source_fallback_after_s)) {
+    cfg.source_policy.fallback_after_s = config->source_fallback_after_s;
+  }
+  if (config->source_network_trust_scale > 0.0 && std::isfinite(config->source_network_trust_scale)) {
+    cfg.source_policy.network_trust_scale = config->source_network_trust_scale;
+  }
+  if (config->source_network_accuracy_scale > 0.0 &&
+      std::isfinite(config->source_network_accuracy_scale)) {
+    cfg.source_policy.network_accuracy_scale = config->source_network_accuracy_scale;
+  }
+  cfg.source_policy.allow_network_sources = config->allow_network_sources >= 0;
+  if (config->indoor_reference_pressure_hpa > 0.0 &&
+      std::isfinite(config->indoor_reference_pressure_hpa)) {
+    cfg.indoor.reference_pressure_hpa = config->indoor_reference_pressure_hpa;
+  }
+  if (config->indoor_floor_height_m > 0.0 && std::isfinite(config->indoor_floor_height_m)) {
+    cfg.indoor.floor_height_m = config->indoor_floor_height_m;
+  }
+  if (config->indoor_pressure_hysteresis_hpa >= 0.0 &&
+      std::isfinite(config->indoor_pressure_hysteresis_hpa)) {
+    cfg.indoor.pressure_hysteresis_hpa = config->indoor_pressure_hysteresis_hpa;
+  }
+  return create_engine(origin, cfg);
+}
+
+int ls_engine_set_correction(ls_engine* engine, double east_m, double north_m, double up_m,
+                             double accuracy_scale) {
+  if (engine == nullptr) return 0;
+  location_sdk::CorrectionConfig config;
+  config.east_offset_m = east_m;
+  config.north_offset_m = north_m;
+  config.up_offset_m = up_m;
+  config.accuracy_scale = accuracy_scale > 0.0 ? accuracy_scale : 1.0;
+  return engine->engine.update_correction_config(config) ? 1 : 0;
+}
+
+int ls_engine_set_source_policy(ls_engine* engine, double fallback_after_s,
+                                double network_trust_scale, double network_accuracy_scale,
+                                int allow_network_sources) {
+  if (engine == nullptr) return 0;
+  location_sdk::SourcePolicyConfig config;
+  if (std::isfinite(fallback_after_s) && fallback_after_s > 0.0) config.fallback_after_s = fallback_after_s;
+  if (std::isfinite(network_trust_scale) && network_trust_scale > 0.0) {
+    config.network_trust_scale = network_trust_scale;
+  }
+  if (std::isfinite(network_accuracy_scale) && network_accuracy_scale > 0.0) {
+    config.network_accuracy_scale = network_accuracy_scale;
+  }
+  config.allow_network_sources = allow_network_sources != 0;
+  return engine->engine.update_source_policy_config(config) ? 1 : 0;
+}
+
+int ls_engine_calibrate_barometer(ls_engine* engine, double reference_pressure_hpa) {
+  if (engine == nullptr) return 0;
+  return engine->engine.calibrate_barometer(reference_pressure_hpa) ? 1 : 0;
 }
 
 int ls_engine_plugin_name(const ls_engine* engine, int category, char* out, int out_size) {
@@ -387,6 +466,19 @@ int ls_engine_ingest_barometer(ls_engine* engine, double timestamp_s, double pre
   return 1;
 }
 
+int ls_engine_ingest_fingerprint(ls_engine* engine, double timestamp_s, const char* fingerprint_key,
+                                 ls_indoor_state* out) {
+  if (engine == nullptr || out == nullptr || fingerprint_key == nullptr || fingerprint_key[0] == '\0') {
+    return 0;
+  }
+  location_sdk::EnvironmentSample sample;
+  sample.timestamp_s = timestamp_s;
+  sample.fingerprint_key = fingerprint_key;
+  const location_sdk::IndoorState state = engine->engine.ingest_environment(sample);
+  fill_indoor_state(state, out);
+  return 1;
+}
+
 int ls_engine_indoor_state(const ls_engine* engine, ls_indoor_state* out) {
   if (engine == nullptr || out == nullptr) return 0;
   fill_indoor_state(engine->engine.indoor_state(), out);
@@ -407,13 +499,26 @@ int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_nam
                               const char* timestamp_text, double horizontal_accuracy_m, int source,
                               double trust, int integrity_flags, const char* address_text,
                               ls_attendance_result* out) {
+  return ls_attendance_check_in_ex2(office, office_name, radius_m, user_id, position, timestamp_s,
+                                    timestamp_text, horizontal_accuracy_m, source, trust,
+                                    integrity_flags, 1, 1, address_text, nullptr, out);
+}
+
+int ls_attendance_check_in_ex2(const ls_geo_point* office, const char* office_name, double radius_m,
+                               const char* user_id, const ls_geo_point* position, double timestamp_s,
+                               const char* timestamp_text, double horizontal_accuracy_m, int source,
+                               double trust, int integrity_flags, int gnss_wifi_imu_consistent,
+                               int server_time_verified, const char* address_text,
+                               const char* integrity_algorithm, ls_attendance_result* out) {
   if (office == nullptr || position == nullptr || user_id == nullptr || out == nullptr) return 0;
   if (source < 0 || source > 6) return 0;
+  clear_last_error();
   try {
     location_sdk::AttendanceConfig config;
     config.office = location_sdk::GeoPoint{office->latitude_deg, office->longitude_deg, office->altitude_m};
     config.radius_m = radius_m;
     config.office_name = optional_cstr(office_name);
+    config.integrity_algorithm = optional_cstr(integrity_algorithm);
 
     location_sdk::AttendancePunch punch;
     punch.user_id = optional_cstr(user_id);
@@ -425,6 +530,8 @@ int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_nam
     punch.trust = trust;
     punch.integrity_flags = static_cast<std::uint32_t>(integrity_flags);
     punch.address_text = optional_cstr(address_text);
+    punch.gnss_wifi_imu_consistent = gnss_wifi_imu_consistent != 0;
+    punch.server_time_verified = server_time_verified != 0;
 
     const location_sdk::AttendanceService service(config);
     const location_sdk::AttendanceResult result = service.check_in(punch);
@@ -446,7 +553,11 @@ int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_nam
     out->integrity_risk_score = result.integrity_risk_score;
     copy_cstr(out->plain_text, result.plain_text);
     return 1;
+  } catch (const std::exception& error) {
+    set_last_error(error.what());
+    return 0;
   } catch (...) {
+    set_last_error("failed to check in");
     return 0;
   }
 }
@@ -454,11 +565,23 @@ int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_nam
 int ls_integrity_evaluate(int integrity_flags, double trust, int gnss_wifi_imu_consistent,
                           int server_time_verified, const char* algorithm_name,
                           ls_integrity_decision* out) {
+  return ls_integrity_evaluate_ex(integrity_flags, trust, gnss_wifi_imu_consistent,
+                                  server_time_verified, 0.0, 0, algorithm_name, out);
+}
+
+int ls_integrity_evaluate_ex(int integrity_flags, double trust, int gnss_wifi_imu_consistent,
+                             int server_time_verified, double min_trust, int blocking_flags,
+                             const char* algorithm_name, ls_integrity_decision* out) {
   if (out == nullptr) return 0;
   clear_last_error();
   const std::string requested = optional_cstr(algorithm_name);
   try {
     location_sdk::IntegrityConfig config;
+    if (std::isfinite(min_trust) && min_trust > 0.0 && min_trust <= 1.0) config.min_trust = min_trust;
+    if (blocking_flags > 0) {
+      config.blocking_flags = static_cast<std::uint32_t>(blocking_flags) &
+                              ((1u << 8) - 1u);
+    }
     std::unique_ptr<location_sdk::IntegrityAlgorithm> evaluator =
         location_sdk::AlgorithmRegistry::instance().create_integrity(requested, config);
     if (!evaluator) {

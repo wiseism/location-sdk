@@ -352,6 +352,26 @@ LocationEstimate LocationEngine::ingest_imu(const ImuSample& sample) {
   return out;
 }
 
+bool LocationEngine::update_correction_config(const CorrectionConfig& config) {
+  if (!correction_ || !correction_->update_config(config)) return false;
+  config_.correction = config;
+  return true;
+}
+
+bool LocationEngine::update_source_policy_config(const SourcePolicyConfig& config) {
+  if (!source_policy_ || !source_policy_->update_config(config)) return false;
+  config_.source_policy = config;
+  return true;
+}
+
+bool LocationEngine::calibrate_barometer(double reference_pressure_hpa) {
+  if (!std::isfinite(reference_pressure_hpa) || !(reference_pressure_hpa > 0.0)) return false;
+  if (!indoor_ || !indoor_->calibrate(reference_pressure_hpa)) return false;
+  config_.indoor.reference_pressure_hpa = reference_pressure_hpa;
+  indoor_state_ = indoor_->state();
+  return true;
+}
+
 IndoorState LocationEngine::ingest_environment(const EnvironmentSample& sample) {
   if (indoor_) {
     IndoorState next;

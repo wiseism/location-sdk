@@ -43,6 +43,7 @@ class SourcePolicyAlgorithm : public Algorithm {
   AlgorithmCategory category() const noexcept override { return AlgorithmCategory::kSourcePolicy; }
   virtual SourcePolicyDecision evaluate(const SourcePolicyInput& input) const = 0;
   virtual const SourcePolicyConfig& config() const noexcept = 0;
+  virtual bool update_config(const SourcePolicyConfig& /*config*/) { return false; }
 };
 
 /// Default plugin preserving legacy behavior: every source is accepted with
@@ -54,6 +55,7 @@ class StrictSourcePolicy : public SourcePolicyAlgorithm {
   void reset() noexcept override {}
   SourcePolicyDecision evaluate(const SourcePolicyInput& input) const override;
   const SourcePolicyConfig& config() const noexcept override { return config_; }
+  bool update_config(const SourcePolicyConfig& config) override;
 
  private:
   SourcePolicyConfig config_;
@@ -68,6 +70,7 @@ class NetworkFallbackPolicy : public SourcePolicyAlgorithm {
   void reset() noexcept override {}
   SourcePolicyDecision evaluate(const SourcePolicyInput& input) const override;
   const SourcePolicyConfig& config() const noexcept override { return config_; }
+  bool update_config(const SourcePolicyConfig& config) override;
 
  private:
   SourcePolicyConfig config_;

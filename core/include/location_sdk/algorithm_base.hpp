@@ -122,6 +122,7 @@ inline constexpr const char* kSourcePolicyDefault = "strict_source_policy";
 inline constexpr const char* kSourcePolicyNetworkFallback = "network_fallback_policy";
 inline constexpr const char* kIndoorDefault = "pass_through_indoor";
 inline constexpr const char* kIndoorBarometricFloor = "barometric_floor_indoor";
+inline constexpr const char* kIndoorFingerprint = "fingerprint_indoor";
 inline constexpr const char* kIntegrityDefault = "rule_based_integrity";
 inline constexpr const char* kIntegrityStrict = "strict_integrity";
 

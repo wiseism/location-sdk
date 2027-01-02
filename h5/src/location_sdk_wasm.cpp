@@ -57,6 +57,30 @@ struct EnginePluginsJs {
   std::string filter;
   std::string pdr;
   std::string geofence;
+  std::string correction;
+  std::string sourcePolicy;
+  std::string indoor;
+};
+
+struct IndoorStateJs {
+  bool valid = false;
+  bool floorKnown = false;
+  int floor = 0;
+  std::string floorId;
+  bool indoor = false;
+  double indoorConfidence = 0.0;
+  double relativeAltitudeM = 0.0;
+  double pressureHpa = 0.0;
+  std::string source;
+};
+
+struct IntegrityDecisionJs {
+  bool allowed = false;
+  double riskScore = 0.0;
+  std::string integrity;
+  std::string reason;
+  int observedFlags = 0;
+  int blockingFlags = 0;
 };
 
 struct AttendanceResultJs {
@@ -75,6 +99,7 @@ struct AttendanceResultJs {
   double altitude_m = 0.0;
   std::string integrity;
   std::string plain_text;
+  double integrity_risk_score = 0.0;
 };
 
 std::string fixed_string(const char* data, std::size_t capacity) {
@@ -105,6 +130,20 @@ EstimateJs convert_estimate(const ls_estimate& est) {
   return out;
 }
 
+IndoorStateJs convert_indoor_state(const ls_indoor_state& state) {
+  IndoorStateJs out;
+  out.valid = state.valid != 0;
+  out.floorKnown = state.floor_known != 0;
+  out.floor = state.floor;
+  out.floorId = fixed_string(state.floor_id, sizeof(state.floor_id));
+  out.indoor = state.indoor != 0;
+  out.indoorConfidence = state.indoor_confidence;
+  out.relativeAltitudeM = state.relative_altitude_m;
+  out.pressureHpa = state.pressure_hpa;
+  out.source = fixed_string(state.source, sizeof(state.source));
+  return out;
+}
+
 class Engine {
  public:
   Engine(double lat, double lon, double alt)
@@ -127,6 +166,41 @@ class Engine {
         &origin, &config, outlier.empty() ? nullptr : outlier.c_str(),
         fusion.empty() ? nullptr : fusion.c_str(), filter.empty() ? nullptr : filter.c_str(),
         pdr.empty() ? nullptr : pdr.c_str(), geofence.empty() ? nullptr : geofence.c_str());
+  }
+
+  Engine(double lat, double lon, double alt, bool enable_pdr, double fusion_window_s,
+         double gnss_gap_pdr_after_s, const std::string& outlier, const std::string& fusion,
+         const std::string& filter, const std::string& pdr, const std::string& geofence,
+         const std::string& correction, const std::string& source_policy, const std::string& indoor,
+         double correction_east_m, double correction_north_m, double correction_accuracy_scale,
+         double source_fallback_after_s, double source_network_trust_scale,
+         double source_network_accuracy_scale, bool allow_network_sources,
+         double indoor_reference_pressure_hpa, double indoor_floor_height_m,
+         double indoor_pressure_hysteresis_hpa) {
+    const ls_geo_point origin{lat, lon, alt};
+    ls_extended_engine_config config{};
+    config.base.enable_pdr = enable_pdr ? 1 : 0;
+    config.base.fusion_window_s = fusion_window_s;
+    config.base.gnss_gap_pdr_after_s = gnss_gap_pdr_after_s;
+    config.outlier = outlier.empty() ? nullptr : outlier.c_str();
+    config.fusion = fusion.empty() ? nullptr : fusion.c_str();
+    config.filter = filter.empty() ? nullptr : filter.c_str();
+    config.pdr = pdr.empty() ? nullptr : pdr.c_str();
+    config.geofence = geofence.empty() ? nullptr : geofence.c_str();
+    config.correction = correction.empty() ? nullptr : correction.c_str();
+    config.source_policy = source_policy.empty() ? nullptr : source_policy.c_str();
+    config.indoor = indoor.empty() ? nullptr : indoor.c_str();
+    config.correction_east_m = correction_east_m;
+    config.correction_north_m = correction_north_m;
+    config.correction_accuracy_scale = correction_accuracy_scale;
+    config.source_fallback_after_s = source_fallback_after_s;
+    config.source_network_trust_scale = source_network_trust_scale;
+    config.source_network_accuracy_scale = source_network_accuracy_scale;
+    config.allow_network_sources = allow_network_sources ? 1 : 0;
+    config.indoor_reference_pressure_hpa = indoor_reference_pressure_hpa;
+    config.indoor_floor_height_m = indoor_floor_height_m;
+    config.indoor_pressure_hysteresis_hpa = indoor_pressure_hysteresis_hpa;
+    engine_ = ls_engine_create_ex(&origin, &config);
   }
   ~Engine() { ls_engine_destroy(engine_); }
 
@@ -151,7 +225,52 @@ class Engine {
     out.filter = read_name(LS_ALGORITHM_FILTER);
     out.pdr = read_name(LS_ALGORITHM_PDR);
     out.geofence = read_name(LS_ALGORITHM_GEOFENCE);
+    out.correction = read_name(LS_ALGORITHM_CORRECTION);
+    out.sourcePolicy = read_name(LS_ALGORITHM_SOURCE_POLICY);
+    out.indoor = read_name(LS_ALGORITHM_INDOOR);
     return out;
+  }
+
+  bool setCorrection(double east_m, double north_m, double up_m, double accuracy_scale) {
+    return engine_ != nullptr &&
+           ls_engine_set_correction(engine_, east_m, north_m, up_m, accuracy_scale) == 1;
+  }
+
+  bool setSourcePolicy(double fallback_after_s, double network_trust_scale,
+                       double network_accuracy_scale, bool allow_network_sources) {
+    return engine_ != nullptr &&
+           ls_engine_set_source_policy(engine_, fallback_after_s, network_trust_scale,
+                                       network_accuracy_scale, allow_network_sources ? 1 : 0) == 1;
+  }
+
+  bool calibrateBarometer(double reference_pressure_hpa) {
+    return engine_ != nullptr && ls_engine_calibrate_barometer(engine_, reference_pressure_hpa) == 1;
+  }
+
+  IndoorStateJs ingestBarometer(double timestamp_s, double pressure_hpa, int indoor_hint) {
+    ls_indoor_state state;
+    std::memset(&state, 0, sizeof(state));
+    if (engine_ != nullptr) {
+      ls_engine_ingest_barometer(engine_, timestamp_s, pressure_hpa, indoor_hint, &state);
+    }
+    return convert_indoor_state(state);
+  }
+
+  IndoorStateJs ingestFingerprint(double timestamp_s, const std::string& fingerprint_key) {
+    ls_indoor_state state;
+    std::memset(&state, 0, sizeof(state));
+    if (engine_ != nullptr) {
+      ls_engine_ingest_fingerprint(engine_, timestamp_s,
+                                   fingerprint_key.empty() ? nullptr : fingerprint_key.c_str(), &state);
+    }
+    return convert_indoor_state(state);
+  }
+
+  IndoorStateJs indoorState() const {
+    ls_indoor_state state;
+    std::memset(&state, 0, sizeof(state));
+    if (engine_ != nullptr) ls_engine_indoor_state(engine_, &state);
+    return convert_indoor_state(state);
   }
 
   bool addCircleFence(const std::string& id, double cx, double cy, double radius, double min_dwell_ms,
@@ -279,23 +398,49 @@ EnginePluginsJs defaultPlugins() {
   out.filter = read_default(LS_ALGORITHM_FILTER);
   out.pdr = read_default(LS_ALGORITHM_PDR);
   out.geofence = read_default(LS_ALGORITHM_GEOFENCE);
+  out.correction = read_default(LS_ALGORITHM_CORRECTION);
+  out.sourcePolicy = read_default(LS_ALGORITHM_SOURCE_POLICY);
+  out.indoor = read_default(LS_ALGORITHM_INDOOR);
   return out;
 }
 
-AttendanceResultJs attendanceCheckInResult(double office_lat, double office_lon, double office_alt,
-                                           double radius_m, const std::string& office_name,
-                                           const std::string& user_id, double lat, double lon, double alt,
-                                           double timestamp_s, const std::string& timestamp_text,
-                                           double accuracy_m, int source, double trust,
-                                           int integrity_flags, const std::string& address_text) {
+IntegrityDecisionJs integrityEvaluate(int integrity_flags, double trust, bool gnss_wifi_imu_consistent,
+                                      bool server_time_verified, double min_trust, int blocking_flags,
+                                      const std::string& algorithm_name) {
+  IntegrityDecisionJs out;
+  ls_integrity_decision raw;
+  std::memset(&raw, 0, sizeof(raw));
+  if (!ls_integrity_evaluate_ex(integrity_flags, trust, gnss_wifi_imu_consistent ? 1 : 0,
+                                server_time_verified ? 1 : 0, min_trust, blocking_flags,
+                                algorithm_name.empty() ? nullptr : algorithm_name.c_str(), &raw)) {
+    return out;
+  }
+  out.allowed = raw.allowed != 0;
+  out.riskScore = raw.risk_score;
+  out.integrity = fixed_string(raw.integrity, sizeof(raw.integrity));
+  out.reason = fixed_string(raw.reason, sizeof(raw.reason));
+  out.observedFlags = raw.observed_flags;
+  out.blockingFlags = raw.blocking_flags;
+  return out;
+}
+
+AttendanceResultJs attendanceCheckInResultEx(
+    double office_lat, double office_lon, double office_alt, double radius_m,
+    const std::string& office_name, const std::string& user_id, double lat, double lon, double alt,
+    double timestamp_s, const std::string& timestamp_text, double accuracy_m, int source,
+    double trust, int integrity_flags, bool gnss_wifi_imu_consistent, bool server_time_verified,
+    const std::string& address_text, const std::string& integrity_algorithm) {
   AttendanceResultJs out;
   ls_geo_point office{office_lat, office_lon, office_alt};
   ls_geo_point position{lat, lon, alt};
   ls_attendance_result raw;
   std::memset(&raw, 0, sizeof(raw));
-  if (!ls_attendance_check_in_ex(&office, office_name.c_str(), radius_m, user_id.c_str(), &position,
-                                 timestamp_s, timestamp_text.c_str(), accuracy_m, source, trust,
-                                 integrity_flags, address_text.c_str(), &raw)) {
+  if (!ls_attendance_check_in_ex2(
+          &office, office_name.c_str(), radius_m, user_id.c_str(), &position, timestamp_s,
+          timestamp_text.c_str(), accuracy_m, source, trust, integrity_flags,
+          gnss_wifi_imu_consistent ? 1 : 0, server_time_verified ? 1 : 0,
+          address_text.empty() ? nullptr : address_text.c_str(),
+          integrity_algorithm.empty() ? nullptr : integrity_algorithm.c_str(), &raw)) {
     return out;
   }
   out.success = raw.success != 0;
@@ -313,7 +458,19 @@ AttendanceResultJs attendanceCheckInResult(double office_lat, double office_lon,
   out.altitude_m = raw.altitude_m;
   out.integrity = fixed_string(raw.integrity, sizeof(raw.integrity));
   out.plain_text = fixed_string(raw.plain_text, sizeof(raw.plain_text));
+  out.integrity_risk_score = raw.integrity_risk_score;
   return out;
+}
+
+AttendanceResultJs attendanceCheckInResult(double office_lat, double office_lon, double office_alt,
+                                           double radius_m, const std::string& office_name,
+                                           const std::string& user_id, double lat, double lon, double alt,
+                                           double timestamp_s, const std::string& timestamp_text,
+                                           double accuracy_m, int source, double trust,
+                                           int integrity_flags, const std::string& address_text) {
+  return attendanceCheckInResultEx(office_lat, office_lon, office_alt, radius_m, office_name, user_id,
+                                   lat, lon, alt, timestamp_s, timestamp_text, accuracy_m, source,
+                                   trust, integrity_flags, true, true, address_text, "");
 }
 
 std::string attendanceCheckIn(double office_lat, double office_lon, double office_alt,
@@ -369,7 +526,27 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .field("fusion", &EnginePluginsJs::fusion)
       .field("filter", &EnginePluginsJs::filter)
       .field("pdr", &EnginePluginsJs::pdr)
-      .field("geofence", &EnginePluginsJs::geofence);
+      .field("geofence", &EnginePluginsJs::geofence)
+      .field("correction", &EnginePluginsJs::correction)
+      .field("sourcePolicy", &EnginePluginsJs::sourcePolicy)
+      .field("indoor", &EnginePluginsJs::indoor);
+  value_object<IndoorStateJs>("IndoorState")
+      .field("valid", &IndoorStateJs::valid)
+      .field("floorKnown", &IndoorStateJs::floorKnown)
+      .field("floor", &IndoorStateJs::floor)
+      .field("floorId", &IndoorStateJs::floorId)
+      .field("indoor", &IndoorStateJs::indoor)
+      .field("indoorConfidence", &IndoorStateJs::indoorConfidence)
+      .field("relativeAltitudeM", &IndoorStateJs::relativeAltitudeM)
+      .field("pressureHpa", &IndoorStateJs::pressureHpa)
+      .field("source", &IndoorStateJs::source);
+  value_object<IntegrityDecisionJs>("IntegrityDecision")
+      .field("allowed", &IntegrityDecisionJs::allowed)
+      .field("riskScore", &IntegrityDecisionJs::riskScore)
+      .field("integrity", &IntegrityDecisionJs::integrity)
+      .field("reason", &IntegrityDecisionJs::reason)
+      .field("observedFlags", &IntegrityDecisionJs::observedFlags)
+      .field("blockingFlags", &IntegrityDecisionJs::blockingFlags);
   value_object<AttendanceResultJs>("AttendanceResult")
       .field("success", &AttendanceResultJs::success)
       .field("status", &AttendanceResultJs::status)
@@ -385,7 +562,8 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .field("longitudeDeg", &AttendanceResultJs::longitude_deg)
       .field("altitudeM", &AttendanceResultJs::altitude_m)
       .field("integrity", &AttendanceResultJs::integrity)
-      .field("plainText", &AttendanceResultJs::plain_text);
+      .field("plainText", &AttendanceResultJs::plain_text)
+      .field("integrityRiskScore", &AttendanceResultJs::integrity_risk_score);
   register_vector<EventJs>("GeofenceEventList");
   register_vector<AlgorithmInfoJs>("AlgorithmInfoList");
   class_<Engine>("Engine")
@@ -395,9 +573,19 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .constructor<double, double, double, bool, double, double, const std::string&,
                    const std::string&, const std::string&, const std::string&,
                    const std::string&>()
+      .constructor<double, double, double, bool, double, double, const std::string&,
+                   const std::string&, const std::string&, const std::string&, const std::string&,
+                   const std::string&, const std::string&, const std::string&, double, double,
+                   double, double, double, double, bool, double, double, double>()
       .function("valid", &Engine::valid)
       .function("reset", &Engine::reset)
       .function("activePlugins", &Engine::activePlugins)
+      .function("setCorrection", &Engine::setCorrection)
+      .function("setSourcePolicy", &Engine::setSourcePolicy)
+      .function("calibrateBarometer", &Engine::calibrateBarometer)
+      .function("ingestBarometer", &Engine::ingestBarometer)
+      .function("ingestFingerprint", &Engine::ingestFingerprint)
+      .function("indoorState", &Engine::indoorState)
       .function("addCircleFence", &Engine::addCircleFence)
       .function("addPolygonFence", &Engine::addPolygonFence)
       .function("removeFence", &Engine::removeFence)
@@ -410,6 +598,8 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
   function("lastError", &lastError);
   function("algorithmCatalog", &algorithmCatalog);
   function("defaultPlugins", &defaultPlugins);
+  function("integrityEvaluate", &integrityEvaluate);
   function("attendanceCheckIn", &attendanceCheckIn);
   function("attendanceCheckInResult", &attendanceCheckInResult);
+  function("attendanceCheckInResultEx", &attendanceCheckInResultEx);
 }

@@ -97,6 +97,9 @@ export interface EnginePlugins {
   filter: string;
   pdr: string;
   geofence: string;
+  correction: string;
+  sourcePolicy: string;
+  indoor: string;
 }
 
 export const DEFAULT_PLUGINS: Readonly<EnginePlugins> = Object.freeze({
@@ -105,7 +108,51 @@ export const DEFAULT_PLUGINS: Readonly<EnginePlugins> = Object.freeze({
   filter: 'kalman_cv',
   pdr: 'weinberg_pdr',
   geofence: 'hysteresis_sdf',
+  correction: 'pass_through_correction',
+  sourcePolicy: 'strict_source_policy',
+  indoor: 'pass_through_indoor',
 });
+
+export interface CorrectionConfig {
+  eastOffsetM?: number;
+  northOffsetM?: number;
+  upOffsetM?: number;
+  accuracyScale?: number;
+}
+
+export interface SourcePolicyConfig {
+  fallbackAfterS?: number;
+  networkTrustScale?: number;
+  networkAccuracyScale?: number;
+  allowNetworkSources?: boolean;
+}
+
+export interface IndoorConfig {
+  referencePressureHpa?: number;
+  floorHeightM?: number;
+  pressureHysteresisHpa?: number;
+}
+
+export interface IndoorState {
+  valid: boolean;
+  floorKnown: boolean;
+  floor: number;
+  floorId: string;
+  indoor: boolean;
+  indoorConfidence: number;
+  relativeAltitudeM: number;
+  pressureHpa: number;
+  source: string;
+}
+
+export interface IntegrityDecision {
+  allowed: boolean;
+  riskScore: number;
+  integrity: string;
+  reason: string;
+  observedFlags: number;
+  blockingFlags: number;
+}
 
 export interface ClientConfig {
   origin: GeoPoint;
@@ -113,6 +160,9 @@ export interface ClientConfig {
   enablePdr?: boolean;
   fusionWindowS?: number;
   gnssGapPdrAfterS?: number;
+  correction?: CorrectionConfig;
+  sourcePolicy?: SourcePolicyConfig;
+  indoor?: IndoorConfig;
 }
 
 export interface LocationSample {
@@ -146,6 +196,7 @@ export interface AttendanceConfig {
   office: GeoPoint;
   radiusM?: number;
   officeName?: string;
+  integrityAlgorithm?: string;
 }
 
 export interface AttendanceRequest {
@@ -158,6 +209,9 @@ export interface AttendanceRequest {
   trust?: number;
   integrityFlags?: number;
   addressText?: string;
+  gnssWifiImuConsistent?: boolean;
+  serverTimeVerified?: boolean;
+  integrityAlgorithm?: string;
 }
 
 export interface AttendanceResult {
@@ -176,6 +230,7 @@ export interface AttendanceResult {
   altitudeM: number;
   integrity: string;
   plainText: string;
+  integrityRiskScore: number;
 }
 
 export interface AlgorithmInfoList {
@@ -194,6 +249,17 @@ export interface WasmEngine {
   valid(): boolean;
   reset(): void;
   activePlugins(): EnginePlugins;
+  setCorrection(eastM: number, northM: number, upM: number, accuracyScale: number): boolean;
+  setSourcePolicy(
+    fallbackAfterS: number,
+    networkTrustScale: number,
+    networkAccuracyScale: number,
+    allowNetworkSources: boolean
+  ): boolean;
+  calibrateBarometer(referencePressureHpa: number): boolean;
+  ingestBarometer(timestampS: number, pressureHpa: number, indoorHint: number): IndoorState;
+  ingestFingerprint(timestampS: number, fingerprintKey: string): IndoorState;
+  indoorState(): IndoorState;
   addCircleFence(
     id: string,
     cx: number,
@@ -263,11 +329,46 @@ export interface LocationSdkModule {
       pdr: string,
       geofence: string
     ): WasmEngine;
+    new (
+      lat: number,
+      lon: number,
+      alt: number,
+      enablePdr: boolean,
+      fusionWindowS: number,
+      gnssGapPdrAfterS: number,
+      outlier: string,
+      fusion: string,
+      filter: string,
+      pdr: string,
+      geofence: string,
+      correction: string,
+      sourcePolicy: string,
+      indoor: string,
+      correctionEastM: number,
+      correctionNorthM: number,
+      correctionAccuracyScale: number,
+      sourceFallbackAfterS: number,
+      sourceNetworkTrustScale: number,
+      sourceNetworkAccuracyScale: number,
+      allowNetworkSources: boolean,
+      indoorReferencePressureHpa: number,
+      indoorFloorHeightM: number,
+      indoorPressureHysteresisHpa: number
+    ): WasmEngine;
   };
   sdkVersion(): string;
   lastError(): string;
   algorithmCatalog(): AlgorithmInfoList;
   defaultPlugins(): EnginePlugins;
+  integrityEvaluate(
+    integrityFlags: number,
+    trust: number,
+    gnssWifiImuConsistent: boolean,
+    serverTimeVerified: boolean,
+    minTrust: number,
+    blockingFlags: number,
+    algorithmName: string
+  ): IntegrityDecision;
   attendanceCheckIn(
     officeLat: number,
     officeLon: number,
@@ -302,6 +403,27 @@ export interface LocationSdkModule {
     trust: number,
     integrityFlags: number,
     addressText: string
+  ): AttendanceResult;
+  attendanceCheckInResultEx(
+    officeLat: number,
+    officeLon: number,
+    officeAlt: number,
+    radiusM: number,
+    officeName: string,
+    userId: string,
+    lat: number,
+    lon: number,
+    alt: number,
+    timestampS: number,
+    timestampText: string,
+    accuracyM: number,
+    source: number,
+    trust: number,
+    integrityFlags: number,
+    gnssWifiImuConsistent: boolean,
+    serverTimeVerified: boolean,
+    addressText: string,
+    integrityAlgorithm: string
   ): AttendanceResult;
 }
 
@@ -378,6 +500,46 @@ export class LocationClient {
     };
   }
 
+  ingestBarometer(timestampS: number, pressureHpa: number, indoorHint = -1): IndoorState | null {
+    if (!this.engine) return null;
+    return { ...this.engine.ingestBarometer(timestampS, pressureHpa, indoorHint) };
+  }
+
+  ingestFingerprint(timestampS: number, fingerprintKey: string): IndoorState | null {
+    if (!this.engine) return null;
+    return { ...this.engine.ingestFingerprint(timestampS, fingerprintKey) };
+  }
+
+  get indoorState(): IndoorState | null {
+    if (!this.engine) return null;
+    return { ...this.engine.indoorState() };
+  }
+
+  calibrateBarometer(referencePressureHpa: number): boolean {
+    if (!this.engine) return false;
+    return this.engine.calibrateBarometer(referencePressureHpa);
+  }
+
+  setCorrection(config: CorrectionConfig): boolean {
+    if (!this.engine) return false;
+    return this.engine.setCorrection(
+      config.eastOffsetM ?? 0,
+      config.northOffsetM ?? 0,
+      config.upOffsetM ?? 0,
+      config.accuracyScale ?? 1
+    );
+  }
+
+  setSourcePolicy(config: SourcePolicyConfig): boolean {
+    if (!this.engine) return false;
+    return this.engine.setSourcePolicy(
+      config.fallbackAfterS ?? 3,
+      config.networkTrustScale ?? 0.85,
+      config.networkAccuracyScale ?? 1.5,
+      config.allowNetworkSources ?? true
+    );
+  }
+
   addCircleFence(
     id: string,
     center: Vec2,
@@ -448,7 +610,7 @@ export class AttendanceService {
   checkIn(request: AttendanceRequest): AttendanceResult | null {
     const office = this.config.office;
     const position = request.position;
-    const raw = this.module.attendanceCheckInResult(
+    const raw = this.module.attendanceCheckInResultEx(
       office.latitudeDeg,
       office.longitudeDeg,
       office.altitudeM ?? 0,
@@ -464,7 +626,10 @@ export class AttendanceService {
       request.source ?? PositionSource.GNSS,
       request.trust ?? 1.0,
       request.integrityFlags ?? 0,
-      request.addressText ?? ''
+      request.gnssWifiImuConsistent ?? true,
+      request.serverTimeVerified ?? true,
+      request.addressText ?? '',
+      request.integrityAlgorithm ?? this.config.integrityAlgorithm ?? ''
     );
     if (!raw || !raw.status) return null;
     return { ...raw };
@@ -505,6 +670,9 @@ export class LocationSdk {
 
   createClient(config: ClientConfig): LocationClient | null {
     const plugins: EnginePlugins = { ...DEFAULT_PLUGINS, ...(config.plugins ?? {}) };
+    const correction = config.correction ?? {};
+    const sourcePolicy = config.sourcePolicy ?? {};
+    const indoor = config.indoor ?? {};
     const origin = config.origin;
     const engine = new this.module.Engine(
       origin.latitudeDeg,
@@ -517,13 +685,48 @@ export class LocationSdk {
       plugins.fusion,
       plugins.filter,
       plugins.pdr,
-      plugins.geofence
+      plugins.geofence,
+      plugins.correction,
+      plugins.sourcePolicy,
+      plugins.indoor,
+      correction.eastOffsetM ?? 0,
+      correction.northOffsetM ?? 0,
+      correction.accuracyScale ?? 1,
+      sourcePolicy.fallbackAfterS ?? 3,
+      sourcePolicy.networkTrustScale ?? 0.85,
+      sourcePolicy.networkAccuracyScale ?? 1.5,
+      sourcePolicy.allowNetworkSources ?? true,
+      indoor.referencePressureHpa ?? 1013.25,
+      indoor.floorHeightM ?? 3,
+      indoor.pressureHysteresisHpa ?? 0.05
     );
     if (!engine.valid()) {
       engine.delete();
       return null;
     }
     return new LocationClient(engine);
+  }
+
+  integrityEvaluate(
+    integrityFlags: number,
+    trust: number,
+    gnssWifiImuConsistent = true,
+    serverTimeVerified = true,
+    minTrust = 0.5,
+    blockingFlags = 0,
+    algorithmName = ''
+  ): IntegrityDecision {
+    return {
+      ...this.module.integrityEvaluate(
+        integrityFlags,
+        trust,
+        gnssWifiImuConsistent,
+        serverTimeVerified,
+        minTrust,
+        blockingFlags,
+        algorithmName
+      ),
+    };
   }
 
   createAttendanceService(config: AttendanceConfig): AttendanceService {

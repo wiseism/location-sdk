@@ -152,6 +152,66 @@ async function main() {
   assert.strictEqual(blocked.status, 'REJECTED_INTEGRITY');
   assert.strictEqual(blocked.integrity, 'mock_location');
 
+  // v0.5 capability plugins: correction, source policy, indoor/barometer, integrity and ex2.
+  assert.strictEqual(defaults.correction, 'pass_through_correction');
+  assert.strictEqual(defaults.sourcePolicy, 'strict_source_policy');
+  assert.strictEqual(defaults.indoor, 'pass_through_indoor');
+  assert.ok(names.has('fingerprint_indoor'), 'catalog missing fingerprint_indoor');
+
+  const extended = new mod.Engine(
+    31.8206, 117.2272, 30.0, false, 0.75, 3.0,
+    'hampel_speed_gate', 'weighted_irls', 'kalman_cv', 'weinberg_pdr', 'hysteresis_sdf',
+    'enu_bias_correction', 'network_fallback_policy', 'barometric_floor_indoor',
+    3.0, 0.0, 1.0, 2.5, 0.7, 1.8, true, 1013.25, 3.0, 0.05);
+  assert.strictEqual(extended.valid(), true, `lastError=${mod.lastError()}`);
+  const extActive = extended.activePlugins();
+  assert.strictEqual(extActive.correction, 'enu_bias_correction');
+  assert.strictEqual(extActive.sourcePolicy, 'network_fallback_policy');
+  assert.strictEqual(extActive.indoor, 'barometric_floor_indoor');
+  const correctedEst = extended.ingest(0.0, 31.8206, 117.2272, 30.0, 10.0, 1, 1.0);
+  assert.ok(Math.abs(correctedEst.eastM - 3.0) < 0.1, `eastM=${correctedEst.eastM}`);
+  assert.strictEqual(extended.setCorrection(6.0, 0.0, 0.0, 1.0), true);
+  extended.reset();
+  const correctedAgain = extended.ingest(0.0, 31.8206, 117.2272, 30.0, 10.0, 1, 1.0);
+  assert.ok(Math.abs(correctedAgain.eastM - 6.0) < 0.1, `eastM=${correctedAgain.eastM}`);
+  assert.strictEqual(extended.setSourcePolicy(4.0, 0.6, 1.2, true), true);
+
+  const sixMetersPressure = 1013.25 * Math.pow(1.0 - 6.0 / 44330.0, 5.255);
+  const indoor = extended.ingestBarometer(0.0, sixMetersPressure, 1);
+  assert.strictEqual(indoor.valid, true);
+  assert.strictEqual(indoor.floor, 2);
+  assert.strictEqual(indoor.indoor, true);
+  assert.strictEqual(indoor.source, 'barometric');
+  assert.strictEqual(extended.calibrateBarometer(sixMetersPressure), true);
+  const calibrated = extended.ingestBarometer(1.0, sixMetersPressure, 1);
+  assert.strictEqual(calibrated.floor, 0);
+  const copiedIndoor = extended.indoorState();
+  assert.strictEqual(copiedIndoor.valid, true);
+  const fingerprint = extended.ingestFingerprint(2.0, 'wifi-1f');
+  assert.strictEqual(typeof fingerprint.valid, 'boolean');
+  extended.delete();
+
+  const vpnDefault = mod.integrityEvaluate(1 << 6, 0.9, true, true, 0.5, 0, 'rule_based_integrity');
+  assert.strictEqual(vpnDefault.allowed, true);
+  assert.ok(vpnDefault.riskScore > 0.0);
+  const vpnStrict = mod.integrityEvaluate(1 << 6, 0.9, true, true, 0.5, 0, 'strict_integrity');
+  assert.strictEqual(vpnStrict.allowed, false);
+  assert.strictEqual(vpnStrict.integrity, 'vpn_or_proxy');
+
+  const evidenceBlocked = mod.attendanceCheckInResultEx(
+    31.8206, 117.2272, 30.0, 50.0, 'Hefei HQ', 'U1001',
+    31.8206, 117.2272, 30.0, 1700000002.0, '', 5.0, 1, 1.0, 0, false, true,
+    '安徽省合肥市蜀山区黄山路1号', '');
+  assert.strictEqual(evidenceBlocked.success, false);
+  assert.strictEqual(evidenceBlocked.status, 'REJECTED_INTEGRITY');
+  assert.strictEqual(evidenceBlocked.reason, 'inconsistent_sources');
+  assert.ok(evidenceBlocked.integrityRiskScore > 0.0);
+  const strictTimeBlocked = mod.attendanceCheckInResultEx(
+    31.8206, 117.2272, 30.0, 50.0, 'Hefei HQ', 'U1001',
+    31.8206, 117.2272, 30.0, 1700000003.0, '', 5.0, 1, 1.0, 0, true, false,
+    '安徽省合肥市蜀山区黄山路1号', 'strict_integrity');
+  assert.strictEqual(strictTimeBlocked.reason, 'unverified_server_time');
+
   console.log('H5 WASM smoke test OK');
 }
 

@@ -53,7 +53,10 @@ data class EnginePlugins(
     val fusion: String = "weighted_irls",
     val filter: String = "kalman_cv",
     val pdr: String = "weinberg_pdr",
-    val geofence: String = "hysteresis_sdf"
+    val geofence: String = "hysteresis_sdf",
+    val correction: String = "pass_through_correction",
+    val sourcePolicy: String = "strict_source_policy",
+    val indoor: String = "pass_through_indoor"
 ) {
     companion object {
         val default = EnginePlugins()
@@ -106,11 +109,44 @@ internal object NativeEngine {
         enablePdr: Boolean, fusionWindowS: Double, gnssGapPdrAfterS: Double,
         outlier: String?, fusion: String?, filter: String?, pdr: String?, geofence: String?
     ): Long
+    external fun nativeCreateWithExtendedConfig(
+        lat: Double, lon: Double, alt: Double,
+        enablePdr: Boolean, fusionWindowS: Double, gnssGapPdrAfterS: Double,
+        outlier: String?, fusion: String?, filter: String?, pdr: String?, geofence: String?,
+        correction: String?, sourcePolicy: String?, indoor: String?,
+        correctionEastM: Double, correctionNorthM: Double, correctionUpM: Double,
+        correctionAccuracyScale: Double, sourceFallbackAfterS: Double,
+        sourceNetworkTrustScale: Double, sourceNetworkAccuracyScale: Double,
+        allowNetworkSources: Boolean, indoorReferencePressureHpa: Double,
+        indoorFloorHeightM: Double, indoorPressureHysteresisHpa: Double
+    ): Long
     external fun nativeVersion(): String
     external fun nativeDefaultPlugins(): String
+    external fun nativeDefaultPluginsV2(): String
     external fun nativeLastError(): String
     external fun nativeAlgorithmCatalog(): String
     external fun nativePluginNames(handle: Long): String
+    external fun nativePluginNamesV2(handle: Long): String
+    external fun nativeSetCorrection(
+        handle: Long, eastM: Double, northM: Double, upM: Double, accuracyScale: Double
+    ): Boolean
+    external fun nativeSetSourcePolicy(
+        handle: Long, fallbackAfterS: Double, networkTrustScale: Double,
+        networkAccuracyScale: Double, allowNetworkSources: Boolean
+    ): Boolean
+    external fun nativeCalibrateBarometer(handle: Long, referencePressureHpa: Double): Boolean
+    external fun nativeIngestBarometer(
+        handle: Long, timestampS: Double, pressureHpa: Double, indoorHint: Int
+    ): String?
+    external fun nativeIndoorState(handle: Long): String?
+    external fun nativeIngestFingerprint(
+        handle: Long, timestampS: Double, fingerprintKey: String?
+    ): String?
+    external fun nativeIntegrityEvaluate(
+        integrityFlags: Int, trust: Double, gnssWifiImuConsistent: Boolean,
+        serverTimeVerified: Boolean, minTrust: Double, blockingFlags: Int,
+        algorithmName: String?
+    ): String?
     external fun nativeDestroy(handle: Long)
     external fun nativeReset(handle: Long)
     external fun nativeAddCircleFence(
@@ -139,6 +175,13 @@ internal object NativeEngine {
         officeName: String?, userId: String?, lat: Double, lon: Double, alt: Double,
         timestampS: Double, timestampText: String?, accuracyM: Double, source: Int, trust: Double,
         integrityFlags: Int, addressText: String?
+    ): Array<String>
+    external fun nativeAttendanceCheckInEx2(
+        officeLat: Double, officeLon: Double, officeAlt: Double, radiusM: Double,
+        officeName: String?, userId: String?, lat: Double, lon: Double, alt: Double,
+        timestampS: Double, timestampText: String?, accuracyM: Double, source: Int, trust: Double,
+        integrityFlags: Int, gnssWifiImuConsistent: Boolean, serverTimeVerified: Boolean,
+        addressText: String?, integrityAlgorithm: String?
     ): Array<String>
 }
 
@@ -169,9 +212,10 @@ class LocationEngine @JvmOverloads constructor(
     val activePlugins: EnginePlugins
         get() {
             checkOpen()
-            val parts = NativeEngine.nativePluginNames(handle).split('\n')
-            require(parts.size >= 5) { "native plugin metadata unavailable" }
-            return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4])
+            val parts = NativeEngine.nativePluginNamesV2(handle).split('\n')
+            require(parts.size >= 8) { "native plugin metadata unavailable" }
+            return EnginePlugins(parts[0], parts[1], parts[2], parts[3], parts[4],
+                parts[5], parts[6], parts[7])
         }
 
     companion object {

@@ -56,23 +56,96 @@ public struct Vec2 {
     }
 }
 
+public struct CorrectionConfig {
+    public var eastOffsetM: Double
+    public var northOffsetM: Double
+    public var upOffsetM: Double
+    public var accuracyScale: Double
+
+    public init(eastOffsetM: Double = 0, northOffsetM: Double = 0, upOffsetM: Double = 0,
+                accuracyScale: Double = 1.0) {
+        self.eastOffsetM = eastOffsetM
+        self.northOffsetM = northOffsetM
+        self.upOffsetM = upOffsetM
+        self.accuracyScale = accuracyScale
+    }
+}
+
+public struct SourcePolicyConfig {
+    public var fallbackAfterS: Double
+    public var networkTrustScale: Double
+    public var networkAccuracyScale: Double
+    public var allowNetworkSources: Bool
+
+    public init(fallbackAfterS: Double = 3.0, networkTrustScale: Double = 0.85,
+                networkAccuracyScale: Double = 1.5, allowNetworkSources: Bool = true) {
+        self.fallbackAfterS = fallbackAfterS
+        self.networkTrustScale = networkTrustScale
+        self.networkAccuracyScale = networkAccuracyScale
+        self.allowNetworkSources = allowNetworkSources
+    }
+}
+
+public struct IndoorConfig {
+    public var referencePressureHpa: Double
+    public var floorHeightM: Double
+    public var pressureHysteresisHpa: Double
+
+    public init(referencePressureHpa: Double = 1013.25, floorHeightM: Double = 3.0,
+                pressureHysteresisHpa: Double = 0.05) {
+        self.referencePressureHpa = referencePressureHpa
+        self.floorHeightM = floorHeightM
+        self.pressureHysteresisHpa = pressureHysteresisHpa
+    }
+}
+
+public struct IndoorState {
+    public let valid: Bool
+    public let floorKnown: Bool
+    public let floor: Int
+    public let floorId: String
+    public let indoor: Bool
+    public let indoorConfidence: Double
+    public let relativeAltitudeM: Double
+    public let pressureHpa: Double
+    public let source: String
+}
+
+public struct IntegrityDecision {
+    public let allowed: Bool
+    public let riskScore: Double
+    public let integrity: String
+    public let reason: String
+    public let observedFlags: Int32
+    public let blockingFlags: Int32
+}
+
 public struct ClientConfig {
     public var origin: GeoPoint
     public var plugins: EnginePlugins
     public var enablePdr: Bool
     public var fusionWindowS: Double
     public var gnssGapPdrAfterS: Double
+    public var correction: CorrectionConfig
+    public var sourcePolicy: SourcePolicyConfig
+    public var indoor: IndoorConfig
 
     public init(origin: GeoPoint,
                 plugins: EnginePlugins = .default,
                 enablePdr: Bool = false,
                 fusionWindowS: Double = 0.75,
-                gnssGapPdrAfterS: Double = 3.0) {
+                gnssGapPdrAfterS: Double = 3.0,
+                correction: CorrectionConfig = CorrectionConfig(),
+                sourcePolicy: SourcePolicyConfig = SourcePolicyConfig(),
+                indoor: IndoorConfig = IndoorConfig()) {
         self.origin = origin
         self.plugins = plugins
         self.enablePdr = enablePdr
         self.fusionWindowS = fusionWindowS
         self.gnssGapPdrAfterS = gnssGapPdrAfterS
+        self.correction = correction
+        self.sourcePolicy = sourcePolicy
+        self.indoor = indoor
     }
 }
 
@@ -196,17 +269,26 @@ public struct EnginePlugins {
     public var filter: String
     public var pdr: String
     public var geofence: String
+    public var correction: String
+    public var sourcePolicy: String
+    public var indoor: String
 
     public init(outlier: String = "hampel_speed_gate",
                 fusion: String = "weighted_irls",
                 filter: String = "kalman_cv",
                 pdr: String = "weinberg_pdr",
-                geofence: String = "hysteresis_sdf") {
+                geofence: String = "hysteresis_sdf",
+                correction: String = "pass_through_correction",
+                sourcePolicy: String = "strict_source_policy",
+                indoor: String = "pass_through_indoor") {
         self.outlier = outlier
         self.fusion = fusion
         self.filter = filter
         self.pdr = pdr
         self.geofence = geofence
+        self.correction = correction
+        self.sourcePolicy = sourcePolicy
+        self.indoor = indoor
     }
 
     public static let `default` = EnginePlugins()
@@ -227,11 +309,14 @@ public struct AttendanceConfig {
     public var office: GeoPoint
     public var radiusM: Double
     public var officeName: String
+    public var integrityAlgorithm: String
 
-    public init(office: GeoPoint, radiusM: Double = 50.0, officeName: String = "") {
+    public init(office: GeoPoint, radiusM: Double = 50.0, officeName: String = "",
+                integrityAlgorithm: String = "") {
         self.office = office
         self.radiusM = radiusM
         self.officeName = officeName
+        self.integrityAlgorithm = integrityAlgorithm
     }
 }
 
@@ -246,12 +331,18 @@ public struct AttendanceRequest {
     public var trust: Double
     public var addressText: String
     public var integrityFlags: Int32
+    public var gnssWifiImuConsistent: Bool
+    public var serverTimeVerified: Bool
+    public var integrityAlgorithm: String
 
     public init(userId: String, position: GeoPoint,
                 timestampS: Double = Date().timeIntervalSince1970,
                 timestampText: String = "", accuracyM: Double = 10.0,
                 source: PositionSource = .gnss, trust: Double = 1.0,
-                addressText: String = "", integrityFlags: Int32 = 0) {
+                addressText: String = "", integrityFlags: Int32 = 0,
+                gnssWifiImuConsistent: Bool = true,
+                serverTimeVerified: Bool = true,
+                integrityAlgorithm: String = "") {
         self.userId = userId
         self.position = position
         self.timestampS = timestampS
@@ -261,6 +352,9 @@ public struct AttendanceRequest {
         self.trust = trust
         self.addressText = addressText
         self.integrityFlags = integrityFlags
+        self.gnssWifiImuConsistent = gnssWifiImuConsistent
+        self.serverTimeVerified = serverTimeVerified
+        self.integrityAlgorithm = integrityAlgorithm
     }
 }
 
@@ -282,6 +376,7 @@ public struct AttendanceResult {
     public let altitudeM: Double
     public let integrity: String
     public let plainText: String
+    public let integrityRiskScore: Double
 
     // Legacy names for existing UI/tests.
     public var latitude: Double { latitudeDeg }
@@ -295,6 +390,22 @@ private func fixedCString<T>(_ value: inout T) -> String {
             String(cString: $0)
         }
     }
+}
+
+private func makeIndoorState(_ raw: ls_indoor_state) -> IndoorState {
+    var floorId = raw.floor_id
+    var source = raw.source
+    return IndoorState(
+        valid: raw.valid != 0,
+        floorKnown: raw.floor_known != 0,
+        floor: Int(raw.floor),
+        floorId: fixedCString(&floorId),
+        indoor: raw.indoor != 0,
+        indoorConfidence: raw.indoor_confidence,
+        relativeAltitudeM: raw.relative_altitude_m,
+        pressureHpa: raw.pressure_hpa,
+        source: fixedCString(&source)
+    )
 }
 
 /// Attendance check-in built on the C++ AttendanceService through the C ABI.
@@ -313,16 +424,23 @@ public final class AttendanceService {
                                          longitude_deg: request.position.longitudeDeg,
                                          altitude_m: request.position.altitudeM)
         var raw = ls_attendance_result()
+        let algorithm = request.integrityAlgorithm.isEmpty
+            ? config.integrityAlgorithm : request.integrityAlgorithm
         let ok: Int32 = withUnsafeMutablePointer(to: &raw) { outPtr in
             config.officeName.withCString { officeName in
                 request.userId.withCString { userId in
                     request.timestampText.withCString { timestampText in
                         request.addressText.withCString { addressText in
-                            ls_attendance_check_in_ex(&officePoint, officeName, config.radiusM, userId,
-                                                      &positionPoint, request.timestampS, timestampText,
-                                                      request.accuracyM, request.source.rawValue,
-                                                      request.trust, request.integrityFlags,
-                                                      addressText, outPtr)
+                            algorithm.withCString { algorithmPtr in
+                                ls_attendance_check_in_ex2(
+                                    &officePoint, officeName, config.radiusM, userId,
+                                    &positionPoint, request.timestampS, timestampText,
+                                    request.accuracyM, request.source.rawValue, request.trust,
+                                    request.integrityFlags,
+                                    request.gnssWifiImuConsistent ? 1 : 0,
+                                    request.serverTimeVerified ? 1 : 0,
+                                    addressText, algorithmPtr, outPtr)
+                            }
                         }
                     }
                 }
@@ -352,7 +470,8 @@ public final class AttendanceService {
             longitudeDeg: raw.longitude_deg,
             altitudeM: raw.altitude_m,
             integrity: fixedCString(&integrity),
-            plainText: fixedCString(&plainText)
+            plainText: fixedCString(&plainText),
+            integrityRiskScore: raw.integrity_risk_score
         )
     }
 }
@@ -362,39 +481,49 @@ public final class LocationEngine {
 
     private static func createHandle(origin: GeoPoint, plugins: EnginePlugins,
                                      config: ClientConfig?) -> OpaquePointer? {
+        let effectiveConfig = config ?? ClientConfig(origin: origin, plugins: plugins)
         var originPoint = ls_geo_point(latitude_deg: origin.latitudeDeg,
                                        longitude_deg: origin.longitudeDeg,
                                        altitude_m: origin.altitudeM)
-        if let config = config {
-            var nativeConfig = ls_engine_config()
-            nativeConfig.enable_pdr = config.enablePdr ? 1 : 0
-            nativeConfig.fusion_window_s = config.fusionWindowS
-            nativeConfig.gnss_gap_pdr_after_s = config.gnssGapPdrAfterS
-            return withUnsafePointer(to: &originPoint) { originPtr in
-                withUnsafePointer(to: &nativeConfig) { configPtr in
-                    plugins.outlier.withCString { outlier in
-                        plugins.fusion.withCString { fusion in
-                            plugins.filter.withCString { filter in
-                                plugins.pdr.withCString { pdr in
-                                    plugins.geofence.withCString { geofence in
-                                        ls_engine_create_with_plugin_names(
-                                            originPtr, configPtr, outlier, fusion, filter, pdr, geofence)
+        var nativeConfig = ls_extended_engine_config()
+        nativeConfig.base.enable_pdr = effectiveConfig.enablePdr ? 1 : 0
+        nativeConfig.base.fusion_window_s = effectiveConfig.fusionWindowS
+        nativeConfig.base.gnss_gap_pdr_after_s = effectiveConfig.gnssGapPdrAfterS
+        nativeConfig.correction_east_m = effectiveConfig.correction.eastOffsetM
+        nativeConfig.correction_north_m = effectiveConfig.correction.northOffsetM
+        nativeConfig.correction_up_m = effectiveConfig.correction.upOffsetM
+        nativeConfig.correction_accuracy_scale = effectiveConfig.correction.accuracyScale
+        nativeConfig.source_fallback_after_s = effectiveConfig.sourcePolicy.fallbackAfterS
+        nativeConfig.source_network_trust_scale = effectiveConfig.sourcePolicy.networkTrustScale
+        nativeConfig.source_network_accuracy_scale = effectiveConfig.sourcePolicy.networkAccuracyScale
+        nativeConfig.allow_network_sources = effectiveConfig.sourcePolicy.allowNetworkSources ? 1 : 0
+        nativeConfig.indoor_reference_pressure_hpa = effectiveConfig.indoor.referencePressureHpa
+        nativeConfig.indoor_floor_height_m = effectiveConfig.indoor.floorHeightM
+        nativeConfig.indoor_pressure_hysteresis_hpa = effectiveConfig.indoor.pressureHysteresisHpa
+        let activePlugins = effectiveConfig.plugins
+        return withUnsafePointer(to: &originPoint) { originPtr in
+            withUnsafeMutablePointer(to: &nativeConfig) { configPtr in
+                activePlugins.outlier.withCString { outlier in
+                    activePlugins.fusion.withCString { fusion in
+                        activePlugins.filter.withCString { filter in
+                            activePlugins.pdr.withCString { pdr in
+                                activePlugins.geofence.withCString { geofence in
+                                    activePlugins.correction.withCString { correction in
+                                        activePlugins.sourcePolicy.withCString { sourcePolicy in
+                                            activePlugins.indoor.withCString { indoor in
+                                                configPtr.pointee.outlier = outlier
+                                                configPtr.pointee.fusion = fusion
+                                                configPtr.pointee.filter = filter
+                                                configPtr.pointee.pdr = pdr
+                                                configPtr.pointee.geofence = geofence
+                                                configPtr.pointee.correction = correction
+                                                configPtr.pointee.source_policy = sourcePolicy
+                                                configPtr.pointee.indoor = indoor
+                                                return ls_engine_create_ex(originPtr, configPtr)
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return withUnsafePointer(to: &originPoint) { originPtr in
-            plugins.outlier.withCString { outlier in
-                plugins.fusion.withCString { fusion in
-                    plugins.filter.withCString { filter in
-                        plugins.pdr.withCString { pdr in
-                            plugins.geofence.withCString { geofence in
-                                ls_engine_create_with_plugin_names(
-                                    originPtr, nil, outlier, fusion, filter, pdr, geofence)
                             }
                         }
                     }
@@ -439,11 +568,60 @@ public final class LocationEngine {
               let fusion = Self.pluginName(handle, category: .fusion),
               let filter = Self.pluginName(handle, category: .filter),
               let pdr = Self.pluginName(handle, category: .pdr),
-              let geofence = Self.pluginName(handle, category: .geofence) else {
+              let geofence = Self.pluginName(handle, category: .geofence),
+              let correction = Self.pluginName(handle, category: .correction),
+              let sourcePolicy = Self.pluginName(handle, category: .sourcePolicy),
+              let indoor = Self.pluginName(handle, category: .indoor) else {
             return nil
         }
         return EnginePlugins(outlier: outlier, fusion: fusion, filter: filter, pdr: pdr,
-                             geofence: geofence)
+                             geofence: geofence, correction: correction,
+                             sourcePolicy: sourcePolicy, indoor: indoor)
+    }
+
+    public func setCorrection(_ config: CorrectionConfig) -> Bool {
+        guard let handle = handle else { return false }
+        return ls_engine_set_correction(handle, config.eastOffsetM, config.northOffsetM,
+                                        config.upOffsetM, config.accuracyScale) == 1
+    }
+
+    public func setSourcePolicy(_ config: SourcePolicyConfig) -> Bool {
+        guard let handle = handle else { return false }
+        return ls_engine_set_source_policy(handle, config.fallbackAfterS,
+                                           config.networkTrustScale,
+                                           config.networkAccuracyScale,
+                                           config.allowNetworkSources ? 1 : 0) == 1
+    }
+
+    public func calibrateBarometer(referencePressureHpa: Double) -> Bool {
+        guard let handle = handle else { return false }
+        return ls_engine_calibrate_barometer(handle, referencePressureHpa) == 1
+    }
+
+    public func ingestBarometer(timestampS: Double, pressureHpa: Double,
+                                indoorHint: Int32 = -1) -> IndoorState? {
+        guard let handle = handle else { return nil }
+        var raw = ls_indoor_state()
+        guard ls_engine_ingest_barometer(handle, timestampS, pressureHpa, indoorHint, &raw) == 1 else {
+            return nil
+        }
+        return makeIndoorState(raw)
+    }
+
+    public func ingestFingerprint(timestampS: Double, fingerprintKey: String) -> IndoorState? {
+        guard let handle = handle else { return nil }
+        var raw = ls_indoor_state()
+        let ok: Int32 = fingerprintKey.withCString { key in
+            ls_engine_ingest_fingerprint(handle, timestampS, key, &raw)
+        }
+        return ok == 1 ? makeIndoorState(raw) : nil
+    }
+
+    public func indoorState() -> IndoorState? {
+        guard let handle = handle else { return nil }
+        var raw = ls_indoor_state()
+        guard ls_engine_indoor_state(handle, &raw) == 1 else { return nil }
+        return makeIndoorState(raw)
     }
 
     /// Discovery for all built-in and registered algorithm plugins.
@@ -638,6 +816,30 @@ public final class LocationClient {
         engine?.ingestImu(sample)
     }
 
+    public func setCorrection(_ config: CorrectionConfig) -> Bool {
+        engine?.setCorrection(config) ?? false
+    }
+
+    public func setSourcePolicy(_ config: SourcePolicyConfig) -> Bool {
+        engine?.setSourcePolicy(config) ?? false
+    }
+
+    public func calibrateBarometer(referencePressureHpa: Double) -> Bool {
+        engine?.calibrateBarometer(referencePressureHpa: referencePressureHpa) ?? false
+    }
+
+    public func ingestBarometer(timestampS: Double, pressureHpa: Double,
+                                indoorHint: Int32 = -1) -> IndoorState? {
+        engine?.ingestBarometer(timestampS: timestampS, pressureHpa: pressureHpa,
+                                indoorHint: indoorHint)
+    }
+
+    public func ingestFingerprint(timestampS: Double, fingerprintKey: String) -> IndoorState? {
+        engine?.ingestFingerprint(timestampS: timestampS, fingerprintKey: fingerprintKey)
+    }
+
+    public var indoorState: IndoorState? { engine?.indoorState() }
+
     @discardableResult
     public func addCircleFence(id: String, center: Vec2, radiusM: Double,
                                options: FenceOptions = FenceOptions()) -> Bool {
@@ -687,11 +889,41 @@ public enum LocationSdk {
               let fusion = defaultName(.fusion),
               let filter = defaultName(.filter),
               let pdr = defaultName(.pdr),
-              let geofence = defaultName(.geofence) else {
+              let geofence = defaultName(.geofence),
+              let correction = defaultName(.correction),
+              let sourcePolicy = defaultName(.sourcePolicy),
+              let indoor = defaultName(.indoor) else {
             return .default
         }
         return EnginePlugins(outlier: outlier, fusion: fusion, filter: filter, pdr: pdr,
-                             geofence: geofence)
+                             geofence: geofence, correction: correction,
+                             sourcePolicy: sourcePolicy, indoor: indoor)
+    }
+
+    public static func integrityEvaluate(integrityFlags: Int32, trust: Double,
+                                         gnssWifiImuConsistent: Bool = true,
+                                         serverTimeVerified: Bool = true,
+                                         minTrust: Double = 0.5,
+                                         blockingFlags: Int32 = 0,
+                                         algorithmName: String = "") -> IntegrityDecision? {
+        var raw = ls_integrity_decision()
+        let ok: Int32 = algorithmName.withCString { name in
+            ls_integrity_evaluate_ex(integrityFlags, trust,
+                                     gnssWifiImuConsistent ? 1 : 0,
+                                     serverTimeVerified ? 1 : 0,
+                                     minTrust, blockingFlags, name, &raw)
+        }
+        guard ok == 1 else { return nil }
+        var integrity = raw.integrity
+        var reason = raw.reason
+        return IntegrityDecision(
+            allowed: raw.allowed != 0,
+            riskScore: raw.risk_score,
+            integrity: fixedCString(&integrity),
+            reason: fixedCString(&reason),
+            observedFlags: raw.observed_flags,
+            blockingFlags: raw.blocking_flags
+        )
     }
 
     public static func createClient(_ config: ClientConfig) -> LocationClient? {

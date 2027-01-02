@@ -144,6 +144,48 @@ ls_engine* ls_engine_create_with_plugin_names_v2(const ls_geo_point* origin, con
                                                  const char* filter, const char* pdr,
                                                  const char* geofence, const char* correction,
                                                  const char* source_policy, const char* indoor);
+
+/// Full engine configuration for C consumers (v0.5): plugin selection plus
+/// correction/source-policy/indoor parameters. Non-positive numeric fields use
+/// library defaults except `allow_network_sources` (< 0 means true) and
+/// `indoor_pressure_hysteresis_hpa` (< 0 means default 0.05 hPa).
+typedef struct ls_extended_engine_config {
+  ls_engine_config base;
+  const char* outlier;
+  const char* fusion;
+  const char* filter;
+  const char* pdr;
+  const char* geofence;
+  const char* correction;
+  const char* source_policy;
+  const char* indoor;
+  double correction_east_m;
+  double correction_north_m;
+  double correction_up_m;
+  double correction_accuracy_scale;          ///< <= 0 uses 1.0
+  double source_fallback_after_s;            ///< <= 0 uses 3.0
+  double source_network_trust_scale;         ///< <= 0 uses 0.85
+  double source_network_accuracy_scale;      ///< <= 0 uses 1.5
+  int allow_network_sources;                 ///< < 0 uses true
+  double indoor_reference_pressure_hpa;      ///< <= 0 uses 1013.25
+  double indoor_floor_height_m;              ///< <= 0 uses 3.0
+  double indoor_pressure_hysteresis_hpa;     ///< < 0 uses 0.05
+} ls_extended_engine_config;
+
+/// Create an engine from the full extension config. NULL config matches
+/// ls_engine_create(origin). Returns NULL and sets ls_last_error() on failure.
+ls_engine* ls_engine_create_ex(const ls_geo_point* origin, const ls_extended_engine_config* config);
+
+/// Runtime update of the active correction plugin (e.g. RTK/NRTK bias changes).
+/// Returns 1 on success; 0 if the plugin does not support live updates.
+int ls_engine_set_correction(ls_engine* engine, double east_m, double north_m, double up_m,
+                             double accuracy_scale);
+/// Runtime update of the active source-policy plugin thresholds.
+int ls_engine_set_source_policy(ls_engine* engine, double fallback_after_s,
+                                double network_trust_scale, double network_accuracy_scale,
+                                int allow_network_sources);
+/// Calibrate the active indoor plugin with a ground reference pressure (hPa).
+int ls_engine_calibrate_barometer(ls_engine* engine, double reference_pressure_hpa);
 /// Copy the active plugin name for a category into out. Returns 1 on success.
 int ls_engine_plugin_name(const ls_engine* engine, int category, char* out, int out_size);
 void ls_engine_destroy(ls_engine* engine);
@@ -181,12 +223,17 @@ typedef struct ls_indoor_state {
   double indoor_confidence;
   double relative_altitude_m;
   double pressure_hpa;
+  char floor_id[32];
+  char source[32];
 } ls_indoor_state;
 
 /// Feed a barometric pressure sample. `indoor_hint`: -1 unknown, 0 outdoor, 1 indoor.
 /// Returns 1 when arguments were valid (inspect out->valid for plugin output).
 int ls_engine_ingest_barometer(ls_engine* engine, double timestamp_s, double pressure_hpa,
                                int indoor_hint, ls_indoor_state* out);
+/// Feed a Wi-Fi/BLE/magnetic fingerprint key to the indoor plugin.
+int ls_engine_ingest_fingerprint(ls_engine* engine, double timestamp_s, const char* fingerprint_key,
+                                 ls_indoor_state* out);
 /// Copy the latest indoor/floor state. Returns 1 on success.
 int ls_engine_indoor_state(const ls_engine* engine, ls_indoor_state* out);
 
@@ -218,6 +265,11 @@ typedef struct ls_integrity_decision {
 int ls_integrity_evaluate(int integrity_flags, double trust, int gnss_wifi_imu_consistent,
                           int server_time_verified, const char* algorithm_name,
                           ls_integrity_decision* out);
+/// Integrity evaluation with explicit min_trust and blocking_flags override
+/// (pass blocking_flags = 0 to keep the plugin's default blocking mask).
+int ls_integrity_evaluate_ex(int integrity_flags, double trust, int gnss_wifi_imu_consistent,
+                             int server_time_verified, double min_trust, int blocking_flags,
+                             const char* algorithm_name, ls_integrity_decision* out);
 
 /// Attendance check-in result (mirrors location_sdk::AttendanceResult).
 typedef struct ls_attendance_result {
@@ -255,6 +307,16 @@ int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_nam
                               const char* timestamp_text, double horizontal_accuracy_m, int source,
                               double trust, int integrity_flags, const char* address_text,
                               ls_attendance_result* out);
+
+/// Full check-in: adds multi-source consistency, server-time verification and
+/// named integrity plugin (e.g. "strict_integrity"). NULL/empty plugin uses the
+/// default rule_based_integrity.
+int ls_attendance_check_in_ex2(const ls_geo_point* office, const char* office_name, double radius_m,
+                               const char* user_id, const ls_geo_point* position, double timestamp_s,
+                               const char* timestamp_text, double horizontal_accuracy_m, int source,
+                               double trust, int integrity_flags, int gnss_wifi_imu_consistent,
+                               int server_time_verified, const char* address_text,
+                               const char* integrity_algorithm, ls_attendance_result* out);
 
 #ifdef __cplusplus
 }

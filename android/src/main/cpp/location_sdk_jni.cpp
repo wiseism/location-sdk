@@ -60,6 +60,15 @@ jdoubleArray make_estimate_array(JNIEnv* env, const ls_estimate* est) {
   return out;
 }
 
+std::string indoor_state_line(const ls_indoor_state& state) {
+  std::ostringstream os;
+  os << (state.valid ? 1 : 0) << '\t' << (state.floor_known ? 1 : 0) << '\t' << state.floor
+     << '\t' << state.floor_id << '\t' << (state.indoor ? 1 : 0) << '\t'
+     << format_double(state.indoor_confidence) << '\t' << format_double(state.relative_altitude_m)
+     << '\t' << format_double(state.pressure_hpa) << '\t' << state.source;
+  return os.str();
+}
+
 }  // namespace
 
 extern "C" {
@@ -350,6 +359,208 @@ JNIEXPORT jobjectArray JNICALL Java_com_locationsdk_NativeEngine_nativeAttendanc
 
   jobjectArray out = env->NewObjectArray(15, string_class, nullptr);
   for (int i = 0; i < 15; ++i) {
+    jstring item = env->NewStringUTF(fields[i].c_str());
+    env->SetObjectArrayElement(out, i, item);
+    env->DeleteLocalRef(item);
+  }
+  return out;
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeDefaultPluginsV2(JNIEnv* env,
+                                                                                 jclass) {
+  std::string names;
+  for (int category = LS_ALGORITHM_OUTLIER; category <= LS_ALGORITHM_INDOOR; ++category) {
+    const char* name = ls_algorithm_default_name(category);
+    if (name == nullptr) return env->NewStringUTF("");
+    if (category != LS_ALGORITHM_OUTLIER) names += '\n';
+    names += name;
+  }
+  return env->NewStringUTF(names.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativePluginNamesV2(
+    JNIEnv* env, jclass, jlong handle) {
+  if (handle == 0) return env->NewStringUTF("");
+  std::string names;
+  for (int category = LS_ALGORITHM_OUTLIER; category <= LS_ALGORITHM_INDOOR; ++category) {
+    char buffer[64] = {0};
+    if (!ls_engine_plugin_name(as_engine(handle), category, buffer, sizeof(buffer))) {
+      return env->NewStringUTF("");
+    }
+    if (category != LS_ALGORITHM_OUTLIER) names += '\n';
+    names += buffer;
+  }
+  return env->NewStringUTF(names.c_str());
+}
+
+JNIEXPORT jlong JNICALL Java_com_locationsdk_NativeEngine_nativeCreateWithExtendedConfig(
+    JNIEnv* env, jclass, jdouble lat, jdouble lon, jdouble alt, jboolean enable_pdr,
+    jdouble fusion_window_s, jdouble gnss_gap_pdr_after_s, jstring outlier, jstring fusion,
+    jstring filter, jstring pdr, jstring geofence, jstring correction, jstring source_policy,
+    jstring indoor, jdouble correction_east_m, jdouble correction_north_m,
+    jdouble correction_up_m, jdouble correction_accuracy_scale, jdouble source_fallback_after_s,
+    jdouble source_network_trust_scale, jdouble source_network_accuracy_scale,
+    jboolean allow_network_sources, jdouble indoor_reference_pressure_hpa,
+    jdouble indoor_floor_height_m, jdouble indoor_pressure_hysteresis_hpa) {
+  const ls_geo_point origin{lat, lon, alt};
+  const std::string outlier_s = to_string(env, outlier);
+  const std::string fusion_s = to_string(env, fusion);
+  const std::string filter_s = to_string(env, filter);
+  const std::string pdr_s = to_string(env, pdr);
+  const std::string geofence_s = to_string(env, geofence);
+  const std::string correction_s = to_string(env, correction);
+  const std::string source_policy_s = to_string(env, source_policy);
+  const std::string indoor_s = to_string(env, indoor);
+  ls_extended_engine_config config{};
+  config.base.enable_pdr = enable_pdr ? 1 : 0;
+  config.base.fusion_window_s = fusion_window_s;
+  config.base.gnss_gap_pdr_after_s = gnss_gap_pdr_after_s;
+  config.outlier = outlier_s.empty() ? nullptr : outlier_s.c_str();
+  config.fusion = fusion_s.empty() ? nullptr : fusion_s.c_str();
+  config.filter = filter_s.empty() ? nullptr : filter_s.c_str();
+  config.pdr = pdr_s.empty() ? nullptr : pdr_s.c_str();
+  config.geofence = geofence_s.empty() ? nullptr : geofence_s.c_str();
+  config.correction = correction_s.empty() ? nullptr : correction_s.c_str();
+  config.source_policy = source_policy_s.empty() ? nullptr : source_policy_s.c_str();
+  config.indoor = indoor_s.empty() ? nullptr : indoor_s.c_str();
+  config.correction_east_m = correction_east_m;
+  config.correction_north_m = correction_north_m;
+  config.correction_up_m = correction_up_m;
+  config.correction_accuracy_scale = correction_accuracy_scale;
+  config.source_fallback_after_s = source_fallback_after_s;
+  config.source_network_trust_scale = source_network_trust_scale;
+  config.source_network_accuracy_scale = source_network_accuracy_scale;
+  config.allow_network_sources = allow_network_sources ? 1 : 0;
+  config.indoor_reference_pressure_hpa = indoor_reference_pressure_hpa;
+  config.indoor_floor_height_m = indoor_floor_height_m;
+  config.indoor_pressure_hysteresis_hpa = indoor_pressure_hysteresis_hpa;
+  return reinterpret_cast<jlong>(ls_engine_create_ex(&origin, &config));
+}
+
+JNIEXPORT jboolean JNICALL Java_com_locationsdk_NativeEngine_nativeSetCorrection(
+    JNIEnv*, jclass, jlong handle, jdouble east_m, jdouble north_m, jdouble up_m,
+    jdouble accuracy_scale) {
+  if (handle == 0) return JNI_FALSE;
+  return ls_engine_set_correction(as_engine(handle), east_m, north_m, up_m, accuracy_scale)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_locationsdk_NativeEngine_nativeSetSourcePolicy(
+    JNIEnv*, jclass, jlong handle, jdouble fallback_after_s, jdouble network_trust_scale,
+    jdouble network_accuracy_scale, jboolean allow_network_sources) {
+  if (handle == 0) return JNI_FALSE;
+  return ls_engine_set_source_policy(as_engine(handle), fallback_after_s, network_trust_scale,
+                                     network_accuracy_scale, allow_network_sources ? 1 : 0)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_locationsdk_NativeEngine_nativeCalibrateBarometer(
+    JNIEnv*, jclass, jlong handle, jdouble reference_pressure_hpa) {
+  if (handle == 0) return JNI_FALSE;
+  return ls_engine_calibrate_barometer(as_engine(handle), reference_pressure_hpa) ? JNI_TRUE
+                                                                                 : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeIngestBarometer(
+    JNIEnv* env, jclass, jlong handle, jdouble timestamp_s, jdouble pressure_hpa, jint indoor_hint) {
+  ls_indoor_state state{};
+  if (handle == 0 ||
+      !ls_engine_ingest_barometer(as_engine(handle), timestamp_s, pressure_hpa, indoor_hint, &state)) {
+    return nullptr;
+  }
+  const std::string line = indoor_state_line(state);
+  return env->NewStringUTF(line.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeIndoorState(
+    JNIEnv* env, jclass, jlong handle) {
+  if (handle == 0) return nullptr;
+  ls_indoor_state state{};
+  if (!ls_engine_indoor_state(as_engine(handle), &state)) return nullptr;
+  const std::string line = indoor_state_line(state);
+  return env->NewStringUTF(line.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeIngestFingerprint(
+    JNIEnv* env, jclass, jlong handle, jdouble timestamp_s, jstring fingerprint_key) {
+  if (handle == 0) return nullptr;
+  const std::string key = to_string(env, fingerprint_key);
+  ls_indoor_state state{};
+  if (!ls_engine_ingest_fingerprint(as_engine(handle), timestamp_s,
+                                    key.empty() ? nullptr : key.c_str(), &state)) {
+    return nullptr;
+  }
+  const std::string line = indoor_state_line(state);
+  return env->NewStringUTF(line.c_str());
+}
+
+// Returns "allowed\triskScore\tobservedFlags\tblockingFlags\tintegrity\treason".
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeIntegrityEvaluate(
+    JNIEnv* env, jclass, jint integrity_flags, jdouble trust, jboolean gnss_wifi_imu_consistent,
+    jboolean server_time_verified, jdouble min_trust, jint blocking_flags, jstring algorithm_name) {
+  ls_integrity_decision decision{};
+  const std::string name = to_string(env, algorithm_name);
+  if (!ls_integrity_evaluate_ex(integrity_flags, trust,
+                                gnss_wifi_imu_consistent ? 1 : 0,
+                                server_time_verified ? 1 : 0, min_trust, blocking_flags,
+                                name.empty() ? nullptr : name.c_str(), &decision)) {
+    return nullptr;
+  }
+  std::ostringstream os;
+  os << (decision.allowed ? 1 : 0) << '\t' << format_double(decision.risk_score) << '\t'
+     << decision.observed_flags << '\t' << decision.blocking_flags << '\t' << decision.integrity
+     << '\t' << decision.reason;
+  const std::string line = os.str();
+  return env->NewStringUTF(line.c_str());
+}
+
+// Returns String[16]: same layout as nativeAttendanceCheckIn plus integrity_risk_score at [15].
+JNIEXPORT jobjectArray JNICALL Java_com_locationsdk_NativeEngine_nativeAttendanceCheckInEx2(
+    JNIEnv* env, jclass, jdouble office_lat, jdouble office_lon, jdouble office_alt,
+    jdouble radius_m, jstring office_name, jstring user_id, jdouble lat, jdouble lon, jdouble alt,
+    jdouble timestamp_s, jstring timestamp_text, jdouble accuracy_m, jint source, jdouble trust,
+    jint integrity_flags, jboolean gnss_wifi_imu_consistent, jboolean server_time_verified,
+    jstring address_text, jstring integrity_algorithm) {
+  jclass string_class = env->FindClass("java/lang/String");
+  const ls_geo_point office{office_lat, office_lon, office_alt};
+  const ls_geo_point position{lat, lon, alt};
+  const std::string office_name_str = to_string(env, office_name);
+  const std::string user_id_str = to_string(env, user_id);
+  const std::string timestamp_text_str = to_string(env, timestamp_text);
+  const std::string address_text_str = to_string(env, address_text);
+  const std::string algorithm_str = to_string(env, integrity_algorithm);
+  ls_attendance_result raw;
+  std::memset(&raw, 0, sizeof(raw));
+  const int ok = ls_attendance_check_in_ex2(
+      &office, office_name_str.c_str(), radius_m, user_id_str.c_str(), &position, timestamp_s,
+      timestamp_text_str.c_str(), accuracy_m, source, trust, integrity_flags,
+      gnss_wifi_imu_consistent ? 1 : 0, server_time_verified ? 1 : 0,
+      address_text_str.empty() ? nullptr : address_text_str.c_str(),
+      algorithm_str.empty() ? nullptr : algorithm_str.c_str(), &raw);
+  if (!ok) return env->NewObjectArray(0, string_class, nullptr);
+
+  std::string fields[16];
+  fields[0] = raw.success != 0 ? "1" : "0";
+  fields[1] = raw.status;
+  fields[2] = raw.reason;
+  fields[3] = raw.user_id;
+  fields[4] = raw.timestamp;
+  fields[5] = raw.address;
+  fields[6] = raw.office_name;
+  fields[7] = format_double(raw.distance_m);
+  fields[8] = format_double(raw.radius_m);
+  fields[9] = format_double(raw.accuracy_m);
+  fields[10] = format_double(raw.latitude_deg);
+  fields[11] = format_double(raw.longitude_deg);
+  fields[12] = format_double(raw.altitude_m);
+  fields[13] = raw.integrity;
+  fields[14] = raw.plain_text;
+  fields[15] = format_double(raw.integrity_risk_score);
+
+  jobjectArray out = env->NewObjectArray(16, string_class, nullptr);
+  for (int i = 0; i < 16; ++i) {
     jstring item = env->NewStringUTF(fields[i].c_str());
     env->SetObjectArrayElement(out, i, item);
     env->DeleteLocalRef(item);

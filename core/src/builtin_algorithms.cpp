@@ -160,6 +160,10 @@ void register_builtin_algorithms(AlgorithmRegistry& registry) {
       algorithm_names::kIndoorBarometricFloor,
       "Barometric relative altitude and hysteresis-based floor estimation",
       [](const IndoorConfig& config) { return std::make_unique<BarometricFloorIndoor>(config); }, false);
+  registry.register_indoor(
+      algorithm_names::kIndoorFingerprint,
+      "Offline Wi-Fi/BLE/magnetic fingerprint key to floor/zone mapping",
+      [](const IndoorConfig& config) { return std::make_unique<FingerprintIndoor>(config); }, false);
 
   registry.register_integrity(
       algorithm_names::kIntegrityDefault,
