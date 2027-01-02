@@ -340,7 +340,7 @@ static LSLocationEstimate *ConvertEstimate(const ls_estimate *est) {
     const double enterMarginM = options != nil ? options.enterMarginM : 0.0;
     const double exitMarginM = options != nil ? options.exitMarginM : 0.0;
     return ls_engine_add_circle_geofence(_handle, fenceId.UTF8String,
-                                         ls_vec2{centerEast, centerNorth}, radius,
+                                         (ls_vec2){centerEast, centerNorth}, radius,
                                          minDwellMs, exitGraceMs, enterMarginM, exitMarginM) == 1;
 }
 
