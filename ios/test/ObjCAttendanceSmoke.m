@@ -156,9 +156,13 @@ int main(int argc, const char *argv[]) {
         [cases addObject:@{@"name": @"pluggable_algorithm_registry", @"passed": @(pluginOK)}];
 
         // Unified cross-platform facade: LSLocationSdk + LSLocationClient.
-        BOOL unifiedOK = [[LSLocationSdk version] isEqualToString:@"0.3.0"]
-            && [[LSLocationSdk defaultPlugins].filter isEqualToString:@"kalman_cv"]
-            && [LSLocationSdk availableAlgorithms].count >= 10;
+        NSMutableArray<NSString *> *unifiedFailureSteps = [NSMutableArray array];
+#define UCHECK(condition, label) \
+    do { if (!(condition)) { [unifiedFailureSteps addObject:label]; } } while (0)
+        UCHECK([[LSLocationSdk version] isEqualToString:@"0.3.0"], @"version");
+        UCHECK([[LSLocationSdk defaultPlugins].filter isEqualToString:@"kalman_cv"],
+               @"defaultPlugins");
+        UCHECK([LSLocationSdk availableAlgorithms].count >= 10, @"catalog");
         LSLocationClientConfig *clientConfig =
             [[LSLocationClientConfig alloc] initWithOrigin:office
                                                    plugins:plugins
@@ -166,21 +170,21 @@ int main(int argc, const char *argv[]) {
                                              fusionWindowS:0.5
                                            gnssGapPdrAfterS:2.0];
         LSLocationClient *client = [LSLocationSdk createClientWithConfig:clientConfig];
-        unifiedOK = unifiedOK && client != nil && client.isValid;
+        UCHECK(client != nil && client.isValid, @"createClient");
         if (client != nil) {
             LSFenceOptions *circleOptions = [[LSFenceOptions alloc] init];
             circleOptions.enterMarginM = 2.0;
             circleOptions.exitMarginM = 2.0;
-            unifiedOK = unifiedOK
-                && [client addCircleFence:@"u_office" centerEast:0.0 centerNorth:0.0
-                                   radius:20.0 options:circleOptions];
+            UCHECK([client addCircleFence:@"u_office" centerEast:0.0 centerNorth:0.0
+                                   radius:20.0 options:circleOptions], @"addCircleFence");
             NSArray<LSVec2 *> *vertices = @[
                 [[LSVec2 alloc] initWithEastM:-10 northM:-10],
                 [[LSVec2 alloc] initWithEastM:10 northM:-10],
                 [[LSVec2 alloc] initWithEastM:10 northM:10],
                 [[LSVec2 alloc] initWithEastM:-10 northM:10]
             ];
-            unifiedOK = unifiedOK && [client addPolygonFence:@"u_poly" vertices:vertices options:nil];
+            UCHECK([client addPolygonFence:@"u_poly" vertices:vertices options:nil],
+                   @"addPolygonFence");
             LSLocationSample *sample = [[LSLocationSample alloc] initWithTimestampS:0.0
                                                                         latitudeDeg:office.latitude
                                                                        longitudeDeg:office.longitude
@@ -189,7 +193,8 @@ int main(int argc, const char *argv[]) {
                                                                              source:1
                                                                               trust:1.0];
             LSLocationEstimate *unifiedEstimate = [client ingestSample:sample];
-            unifiedOK = unifiedOK && unifiedEstimate != nil && unifiedEstimate.accepted;
+            UCHECK(unifiedEstimate != nil, @"ingest non-nil");
+            UCHECK(unifiedEstimate.accepted, @"ingest accepted");
             NSArray<LSGeofenceEvent *> *unifiedEvents = [client pollEvents:8];
             BOOL foundEnter = NO;
             for (LSGeofenceEvent *event in unifiedEvents) {
@@ -197,13 +202,12 @@ int main(int argc, const char *argv[]) {
                     foundEnter = YES;
                 }
             }
-            unifiedOK = unifiedOK && foundEnter
-                && [client geofenceState:@"u_poly"] == LSGeofenceStateInside
-                && [client removeFence:@"u_poly"]
-                && ![client removeFence:@"u_poly"];
+            UCHECK(foundEnter, @"pollEvents u_office ENTER");
+            UCHECK([client geofenceState:@"u_poly"] == LSGeofenceStateInside, @"polygon state");
+            UCHECK([client removeFence:@"u_poly"], @"removeFence first");
+            UCHECK(![client removeFence:@"u_poly"], @"removeFence second");
             [client reset];
-            unifiedOK = unifiedOK
-                && [client geofenceState:@"u_office"] == LSGeofenceStateUnknown;
+            UCHECK([client geofenceState:@"u_office"] == LSGeofenceStateUnknown, @"reset state");
 
             NSString *nmeaBody = @"GNGGA,120000.00,3149.23600,N,11713.63200,E,1,12,0.9,30.0,M,-5.0,M,,";
             unsigned char checksum = 0;
@@ -213,13 +217,14 @@ int main(int argc, const char *argv[]) {
             }
             NSString *nmeaLine = [NSString stringWithFormat:@"$%@*%02X", nmeaBody, checksum];
             LSLocationEstimate *nmeaEstimate = [client ingestNmea:nmeaLine timestampS:10.0];
-            unifiedOK = unifiedOK && nmeaEstimate != nil && nmeaEstimate.valid;
+            UCHECK(nmeaEstimate != nil, @"nmea non-nil");
+            UCHECK(nmeaEstimate.valid, @"nmea valid");
             LSImuSample *imu = [[LSImuSample alloc] initWithTimestampS:10.0
                                                                     ax:0.0 ay:0.0 az:9.80665
                                                                     gx:0.0 gy:0.0 gz:0.0];
-            unifiedOK = unifiedOK && [client ingestImu:imu] != nil;
+            UCHECK([client ingestImu:imu] != nil, @"imu non-nil");
             [client close];
-            unifiedOK = unifiedOK && !client.isValid;
+            UCHECK(!client.isValid, @"close invalidates client");
         }
         LSLocationEnginePlugins *badUnifiedPlugins =
             [[LSLocationEnginePlugins alloc] initWithOutlier:@"no_such_plugin"
@@ -233,12 +238,14 @@ int main(int argc, const char *argv[]) {
                                                  enablePdr:NO
                                              fusionWindowS:0.0
                                            gnssGapPdrAfterS:0.0];
-        unifiedOK = unifiedOK
-            && [LSLocationSdk createClientWithConfig:badUnifiedConfig] == nil
-            && [[LSLocationSdk lastError] containsString:@"no_such_plugin"];
+        UCHECK([LSLocationSdk createClientWithConfig:badUnifiedConfig] == nil, @"bad plugin nil");
+        UCHECK([[LSLocationSdk lastError] containsString:@"no_such_plugin"], @"bad plugin lastError");
+        BOOL unifiedOK = unifiedFailureSteps.count == 0;
         if (!unifiedOK) {
-            [failures addObject:@"unified client API failed"];
+            [failures addObject:[NSString stringWithFormat:@"unified client API failed: %@",
+                                                            [unifiedFailureSteps componentsJoinedByString:@","]]];
         }
+#undef UCHECK
         [cases addObject:@{@"name": @"unified_client_api", @"passed": @(unifiedOK)}];
 
         NSDictionary *report = @{
