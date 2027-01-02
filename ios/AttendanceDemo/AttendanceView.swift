@@ -230,7 +230,7 @@ final class AttendanceViewModel: ObservableObject {
             timestampS: now.timeIntervalSince1970,
             timestampText: Self.iso8601Formatter.string(from: now),
             accuracyM: max(1.0, location.horizontalAccuracy),
-            source: .gnss,
+            source: Self.resolvePositionSource(),
             trust: integrity.trust,
             addressText: displayAddress,
             integrityFlags: integrity.flags)
@@ -320,6 +320,23 @@ final class AttendanceViewModel: ObservableObject {
         let lines = text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
         rawLog = lines.suffix(4).joined(separator: "\n")
         if rawLog.isEmpty { rawLog = "(暂无记录)" }
+    }
+
+    /// CoreLocation does not expose whether a fix came from GNSS, Wi-Fi or cell;
+    /// it returns a fused fix. Default to `.fused` and let hosts that inject an
+    /// external GNSS/Wi-Fi/cell source override via `ATTENDANCE_LOCATION_SOURCE`.
+    private static func resolvePositionSource() -> PositionSource {
+        let override = ProcessInfo.processInfo.environment["ATTENDANCE_LOCATION_SOURCE"]?.lowercased()
+        switch override {
+        case "gnss": return .gnss
+        case "wifi": return .wifi
+        case "cell": return .cell
+        case "bluetooth": return .bluetooth
+        case "pdr": return .pdr
+        case "fused": return .fused
+        case "unknown": return .unknown
+        default: return .fused
+        }
     }
 
     private static func mockLocation() -> (location: CLLocation, address: String?)? {

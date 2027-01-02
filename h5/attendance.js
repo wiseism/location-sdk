@@ -633,7 +633,39 @@
     return error.message || '定位失败，请重试';
   }
 
+  const LOCATION_SOURCE = Object.freeze({
+    unknown: 0,
+    gnss: 1,
+    wifi: 2,
+    cell: 3,
+    bluetooth: 4,
+    pdr: 5,
+    fused: 6,
+  });
+
+  // W3C Geolocation does not reveal whether the browser used GNSS, Wi-Fi or
+  // cell; it returns a fused fix. Default to FUSED; if the embedding page
+  // knows the real source, pass ?source=gnss|wifi|cell|fused (or ?source=1..6).
+  function resolveLocationSource() {
+    try {
+      const raw = new URLSearchParams(window.location.search).get('source');
+      if (!raw) return LOCATION_SOURCE.fused;
+      const key = raw.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(LOCATION_SOURCE, key)) {
+        return LOCATION_SOURCE[key];
+      }
+      const numeric = Number(raw);
+      if (Number.isInteger(numeric) && numeric >= 0 && numeric <= 6) {
+        return numeric;
+      }
+    } catch (err) {
+      // ignore malformed URL/search params and fall back to FUSED
+    }
+    return LOCATION_SOURCE.fused;
+  }
+
   function getCurrentLocation() {
+    const source = resolveLocationSource();
     if (state.mockLat !== null && state.mockLon !== null) {
       return Promise.resolve({
         lat: state.mockLat,
@@ -641,6 +673,7 @@
         accuracy: state.mockAccuracy,
         alt: 0,
         timestampMs: Date.now(),
+        source: source,
       });
     }
     return new Promise(function (resolve, reject) {
@@ -660,6 +693,7 @@
           accuracy: Number.isFinite(position.coords.accuracy) ? position.coords.accuracy : 50,
           alt: Number.isFinite(position.coords.altitude) ? position.coords.altitude : 0,
           timestampMs: position.timestamp || Date.now(),
+          source: source,
         });
       }, function (error) {
         reject(new Error(geolocationErrorMessage(error)));
@@ -873,7 +907,8 @@
         s.officeName || '', s.userId.trim(),
         position.lat, position.lon, position.alt || 0,
         timestampS, timestampText, position.accuracy || 50,
-        1, 1.0, state.lastAddressResolved ? state.lastAddressText : ''
+        position.source == null ? 6 : position.source,
+        1.0, state.lastAddressResolved ? state.lastAddressText : ''
       );
 
       appendLogLine(record);

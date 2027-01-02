@@ -11,6 +11,9 @@ import android.graphics.Typeface;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -884,6 +887,73 @@ public class MainActivity extends Activity {
         return best;
     }
 
+    /**
+     * Maps the Android provider to the SDK PositionSource enum:
+     * 1=GNSS, 2=Wi-Fi, 3=Cell, 6=Fused, 0=Unknown. The network provider does
+     * not expose a public Wi-Fi/cell breakdown, so prefer OEM extras when
+     * present and otherwise use the active network transport as a heuristic;
+     * fall back to Fused instead of claiming Wi-Fi.
+     */
+    private int resolvePositionSource(Location location, String provider) {
+        if (LocationManager.GPS_PROVIDER.equals(provider)) {
+            return 1;
+        }
+        if (LocationManager.NETWORK_PROVIDER.equals(provider)) {
+            Bundle extras = location.getExtras();
+            if (extras != null) {
+                String networkType = extras.getString("networkLocationType");
+                if (networkType != null) {
+                    String lower = networkType.toLowerCase(Locale.US);
+                    if (lower.contains("wifi") || lower.contains("wlan")) {
+                        return 2;
+                    }
+                    if (lower.contains("cell") || lower.contains("gsm") || lower.contains("cdma")
+                            || lower.contains("lte") || lower.contains("nr")
+                            || lower.contains("mobile")) {
+                        return 3;
+                    }
+                }
+            }
+            int transportSource = activeNetworkSource();
+            return transportSource != 0 ? transportSource : 6;
+        }
+        if ("fused".equals(provider)) {
+            return 6;
+        }
+        return 0;
+    }
+
+    /** Returns 2 for Wi-Fi, 3 for cellular (4G/5G), or 0 when unknown. */
+    private int activeNetworkSource() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return 0;
+        }
+        try {
+            ConnectivityManager manager =
+                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager == null) {
+                return 0;
+            }
+            Network network = manager.getActiveNetwork();
+            if (network == null) {
+                return 0;
+            }
+            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+            if (capabilities == null) {
+                return 0;
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return 2;
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                return 3;
+            }
+        } catch (RuntimeException ignored) {
+            // Missing permission or a vendor ConnectivityManager quirk: use Fused fallback.
+        }
+        return 0;
+    }
+
     private void fillOfficeFromLastLocation() {
         if (lastLocation == null) {
             toast("请先点击打卡按钮获取一次定位");
@@ -995,12 +1065,7 @@ public class MainActivity extends Activity {
         String timestampText = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
                 .format(new Date(timeMs));
         String provider = location.getProvider() == null ? "unknown" : location.getProvider();
-        int source = 0;
-        if (LocationManager.GPS_PROVIDER.equals(provider)) {
-            source = 1;
-        } else if (LocationManager.NETWORK_PROVIDER.equals(provider)) {
-            source = 2;
-        }
+        int source = resolvePositionSource(location, provider);
         double altitude = location.hasAltitude() ? location.getAltitude() : 0.0;
         int integrityFlags = IntegrityChecker.inspect(this, location).flags;
 

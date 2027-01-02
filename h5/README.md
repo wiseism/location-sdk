@@ -46,8 +46,11 @@ profile，再由 `check_browser_report.cjs` 校验并输出报告（artifact
   （key `location_sdk_attendance_log_v1`）。
 - 真实浏览器使用 `navigator.geolocation`（需要 HTTPS 或 localhost），随后异步
   逆地理编码（Nominatim → BigDataCloud），失败或超时 4 秒回退为 WGS-84 坐标。
+- 浏览器 Geolocation 不暴露真实底层来源，考勤页默认上报 `source=6 (Fused)`；若宿主
+  明确知道来源（例如原生桥接传入 GNSS/Wi-Fi/基站结果），可通过页面参数
+  `?source=gnss|wifi|cell|fused` 或数字 `0..6` 覆盖，避免把融合定位误标为 GNSS。
 - CI 用 headless Chromium 分别以 PC 与移动端 profile 自动打卡（页面支持
-  `test=1&autoPunch=1&mockLat=...&mockLon=...&mockAddress=...` 测试参数），
+  `test=1&autoPunch=1&mockLat=...&mockLon=...&mockAddress=...&source=...` 测试参数），
   由 `h5/test/check_attendance_dom.cjs` 校验 UI 区块、结果、中文街道地址与响应式布局。
 
 ## 统一对外 API（v0.4.0，Mars 风格）

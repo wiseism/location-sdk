@@ -3,6 +3,10 @@
 用于在真实 Android 手机上测试考勤打卡需求的最小原生应用（无 AndroidX/Gradle 外部依赖）：
 
 - 调用系统 `LocationManager` 获取真实定位（GPS/网络，首次请求定位权限）。
+- 定位来源映射：`gps` provider 记为 `GNSS(1)`；`network` provider 优先读取系统 extras
+  `networkLocationType`（wifi→`Wi‑Fi(2)`，cell/gsm/cdma/lte/nr→`Cell(3)`），否则根据当前
+  活动网络传输类型推断（Wi‑Fi→2、蜂窝→3），无法判断时记为 `Fused(6)`，不再一律当成 Wi‑Fi。
+  `ACCESS_NETWORK_STATE` 权限已加入 manifest（普通权限）。
 - 通过 JNI 调用共享 C++ core 的 `AttendanceService`（`core/src/attendance.cpp`）：
   办公地点 x 米范围内打卡成功，半径可配置。
 - 以纯文本追加记录到应用私有文件 `filesDir/attendance.log`，包含打卡时间、
