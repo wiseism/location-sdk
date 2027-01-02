@@ -431,20 +431,26 @@ static LSLocationEstimate *ConvertEstimate(const ls_estimate *est) {
 }
 
 + (LSLocationEnginePlugins *)defaultPlugins {
-    const char *outlier = ls_algorithm_default_name(LS_ALGORITHM_OUTLIER);
-    const char *fusion = ls_algorithm_default_name(LS_ALGORITHM_FUSION);
-    const char *filter = ls_algorithm_default_name(LS_ALGORITHM_FILTER);
-    const char *pdr = ls_algorithm_default_name(LS_ALGORITHM_PDR);
-    const char *geofence = ls_algorithm_default_name(LS_ALGORITHM_GEOFENCE);
-    if (outlier == NULL || fusion == NULL || filter == NULL || pdr == NULL || geofence == NULL) {
+    // ls_algorithm_default_name() returns a thread-local buffer reused by the next call,
+    // so copy each name into an NSString immediately before querying the next category.
+    const char *outlierPtr = ls_algorithm_default_name(LS_ALGORITHM_OUTLIER);
+    NSString *outlier = outlierPtr != NULL ? [NSString stringWithUTF8String:outlierPtr] : nil;
+    const char *fusionPtr = ls_algorithm_default_name(LS_ALGORITHM_FUSION);
+    NSString *fusion = fusionPtr != NULL ? [NSString stringWithUTF8String:fusionPtr] : nil;
+    const char *filterPtr = ls_algorithm_default_name(LS_ALGORITHM_FILTER);
+    NSString *filter = filterPtr != NULL ? [NSString stringWithUTF8String:filterPtr] : nil;
+    const char *pdrPtr = ls_algorithm_default_name(LS_ALGORITHM_PDR);
+    NSString *pdr = pdrPtr != NULL ? [NSString stringWithUTF8String:pdrPtr] : nil;
+    const char *geofencePtr = ls_algorithm_default_name(LS_ALGORITHM_GEOFENCE);
+    NSString *geofence = geofencePtr != NULL ? [NSString stringWithUTF8String:geofencePtr] : nil;
+    if (outlier == nil || fusion == nil || filter == nil || pdr == nil || geofence == nil) {
         return [LSLocationEnginePlugins defaultPlugins];
     }
-    return [[LSLocationEnginePlugins alloc]
-        initWithOutlier:[NSString stringWithUTF8String:outlier] ?: @""
-                 fusion:[NSString stringWithUTF8String:fusion] ?: @""
-                 filter:[NSString stringWithUTF8String:filter] ?: @""
-                    pdr:[NSString stringWithUTF8String:pdr] ?: @""
-               geofence:[NSString stringWithUTF8String:geofence] ?: @""];
+    return [[LSLocationEnginePlugins alloc] initWithOutlier:outlier
+                                                     fusion:fusion
+                                                     filter:filter
+                                                        pdr:pdr
+                                                   geofence:geofence];
 }
 
 + (nullable LSLocationClient *)createClientWithConfig:(LSLocationClientConfig *)config {
