@@ -7,6 +7,20 @@
 
 namespace location_sdk {
 
+/// RTK/NRTK/PPP-RTK fix quality reported by correction service adapters.
+enum class RtkFixQuality : int {
+  kNone = 0,
+  kSingle = 1,
+  kFloat = 2,
+  kFixed = 4,
+  kDifferential = 5
+};
+
+/// Maps RTK fix quality to a horizontal accuracy multiplier fed into
+/// CorrectionConfig::accuracy_scale: fixed=0.5, float/differential=0.8,
+/// single/none=1.0 (fail-open, never claim better than raw GNSS without a fix).
+double rtk_accuracy_scale(RtkFixQuality quality) noexcept;
+
 /// Configuration for high-precision correction plugins.
 ///
 /// `east/north/up_offset_m` are the correction offsets in the local ENU frame

@@ -13,9 +13,9 @@
 | [performance.md](performance.md) | CI 实测性能数据、离线回放精度对比 |
 | [attendance.md](attendance.md) | 考勤打卡：可配置 x 米范围判定、纯文本记录、P0 反作弊/服务端校验/逆地理缓存、CLI 与 CI 验证 |
 | [algorithms-industry-2026-12.md](algorithms-industry-2026-12.md) | 算法归纳、与 2026-12 国内外工业界进展对比、差距与演进路线 |
-| [must-have-capabilities-design.md](must-have-capabilities-design.md) | 六项必补能力（防作弊/室内楼层/网络兜底/高精度/云端/合规）总体设计与插件契约（v0.4.0） |
-| [must-have-capabilities-tasks.md](must-have-capabilities-tasks.md) | 六项必补能力任务清单、本轮完成项与 P1 待办 |
-| [must-have-capabilities-runbook.md](must-have-capabilities-runbook.md) | 新插件接入、C ABI 用法、GitHub Actions 验证与排障手册 |
+| [must-have-capabilities-design.md](must-have-capabilities-design.md) | 六项必补能力总体设计、插件契约、P1 扩展、C ABI 与云端服务协议 |
+| [must-have-capabilities-tasks.md](must-have-capabilities-tasks.md) | 六项必补能力任务清单、P0 完成项、P1 落地状态与剩余产品化项 |
+| [must-have-capabilities-runbook.md](must-have-capabilities-runbook.md) | 插件/新 API/服务端接入、C ABI 用法、GitHub Actions 验证与排障手册 |
 
 ## 快速验证（以 GitHub Actions 为准）
 

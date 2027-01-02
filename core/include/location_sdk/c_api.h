@@ -271,6 +271,20 @@ int ls_integrity_evaluate_ex(int integrity_flags, double trust, int gnss_wifi_im
                              int server_time_verified, double min_trust, int blocking_flags,
                              const char* algorithm_name, ls_integrity_decision* out);
 
+/// Maps RTK fix quality (0 none, 1 single, 2 float, 4 fixed, 5 differential)
+/// to a horizontal accuracy multiplier (1.0/0.8/0.5), unknown values -> 1.0.
+double ls_rtk_accuracy_scale(int fix_quality);
+
+/// Compare GNSS and network candidates in local ENU meters. `max_position_gap_m`
+/// and `max_time_gap_s` <= 0 use defaults (150 m / 30 s). Writes 1/0 to
+/// out_consistent and the measured gap in meters to out_position_gap_m.
+/// Returns 1 on success.
+int ls_source_consistency_check(int has_gnss, double gnss_east_m, double gnss_north_m,
+                                double gnss_timestamp_s, int has_network, double network_east_m,
+                                double network_north_m, double network_timestamp_s,
+                                double max_position_gap_m, double max_time_gap_s,
+                                int* out_consistent, double* out_position_gap_m);
+
 /// Attendance check-in result (mirrors location_sdk::AttendanceResult).
 typedef struct ls_attendance_result {
   int success;

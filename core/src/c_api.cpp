@@ -612,4 +612,33 @@ int ls_integrity_evaluate_ex(int integrity_flags, double trust, int gnss_wifi_im
   }
 }
 
+double ls_rtk_accuracy_scale(int fix_quality) {
+  return location_sdk::rtk_accuracy_scale(static_cast<location_sdk::RtkFixQuality>(fix_quality));
+}
+
+int ls_source_consistency_check(int has_gnss, double gnss_east_m, double gnss_north_m,
+                                double gnss_timestamp_s, int has_network, double network_east_m,
+                                double network_north_m, double network_timestamp_s,
+                                double max_position_gap_m, double max_time_gap_s,
+                                int* out_consistent, double* out_position_gap_m) {
+  if (out_consistent == nullptr) return 0;
+  location_sdk::ConsistencyInput input;
+  input.has_gnss = has_gnss != 0;
+  input.gnss_position_m = location_sdk::Vec2{gnss_east_m, gnss_north_m};
+  input.gnss_timestamp_s = gnss_timestamp_s;
+  input.has_network = has_network != 0;
+  input.network_position_m = location_sdk::Vec2{network_east_m, network_north_m};
+  input.network_timestamp_s = network_timestamp_s;
+  location_sdk::ConsistencyConfig config;
+  if (std::isfinite(max_position_gap_m) && max_position_gap_m > 0.0) {
+    config.max_position_gap_m = max_position_gap_m;
+  }
+  if (std::isfinite(max_time_gap_s) && max_time_gap_s > 0.0) config.max_time_gap_s = max_time_gap_s;
+  const location_sdk::ConsistencyResult result =
+      location_sdk::evaluate_source_consistency(input, config);
+  *out_consistent = result.consistent ? 1 : 0;
+  if (out_position_gap_m != nullptr) *out_position_gap_m = result.position_gap_m;
+  return 1;
+}
+
 }  // extern "C"

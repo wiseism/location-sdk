@@ -280,6 +280,18 @@ class HTTPTest(unittest.TestCase):
             records = json.loads(resp.read().decode("utf-8"))["records"]
             self.assertEqual(len(records), 1)
 
+    def test_trusted_server_time_ticket(self) -> None:
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/v1/time", timeout=3) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(body["ok"], True)
+        self.assertEqual(body["server_time_s"], NOW)
+        self.assertTrue(
+            verify_receipt(SECRET, body["receipt_payload"], body["signature"])
+        )
+        self.assertFalse(
+            verify_receipt(SECRET, {"server_time_s": NOW + 1.0}, body["signature"])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

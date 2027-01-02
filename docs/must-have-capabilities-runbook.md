@@ -60,7 +60,24 @@ const location_sdk::IndoorState state = engine.ingest_environment(sample);
 
 - `pass_through_indoor` 为默认，状态 `valid=false`，不消耗额外资源。
 - 气压基准 `reference_pressure_hpa` 应对应参考高度（默认 0 层）的现场气压；气压计波动大时
-  增大 `pressure_hysteresis_hpa` 防止楼层抖动。
+  增大 `pressure_hysteresis_hpa` 防止楼层抖动。运行时校准参考气压：
+  `engine.calibrate_barometer(reference_pressure_hpa)`（C ABI `ls_engine_calibrate_barometer`，
+  H5/Android/Swift `calibrateBarometer`）；`floor_height_m`/`pressure_hysteresis_hpa`
+  在 `IndoorConfig` 或 `ls_extended_engine_config` 启动配置中设置。
+- 指纹楼层插件：`cfg.indoor_algorithm = "fingerprint_indoor"`，在
+  `cfg.indoor.fingerprint_zones` 配置 `FingerprintZone{fingerprint_key, floor_id, floor,
+  building_id, area_id, confidence}`；调用 `engine.ingest_fingerprint(t, "wifi:...")`
+  （C ABI `ls_engine_ingest_fingerprint`），返回的 `IndoorState` 带 `floor_id` 与
+  `source="fingerprint"`。
+- 室内地图/POI：`location_sdk::IndoorMap` 支持 `add_floor`/`add_poi`/
+  `nearest_poi(position, floor, max_radius_m)`；当前为 core C++ 协议，测试见
+  `test_capability_plugins.cpp`。
+- 多源一致性：调用 `evaluate_source_consistency(ConsistencyInput{...})` 或 C ABI
+  `ls_source_consistency_check(...)` 得到 `consistent` 与位置差；把结果填入考勤
+  `gnss_wifi_imu_consistent` 字段。
+- RTK 质量联动：按差分固定解状态调用 `rtk_accuracy_scale(RtkFixQuality::kFixed)`（C ABI
+  `ls_rtk_accuracy_scale(4)`）得到 0.5，float/differential=0.8，single/none=1.0，写入
+  `CorrectionConfig::accuracy_scale` 后 `update_correction_config` / `setCorrection`。
 
 ### 2.3 考勤防作弊插件
 
@@ -104,7 +121,41 @@ auto resp = client.verify_fence_cloud("office", geo, t, 5.0, "ok");
 
 接入自有云端：实现 `location_sdk::CloudFenceVerifier::verify`，把实例赋给
 `config.cloud_verifier`，在实现内做 HTTP/签名/审计；核心不保存密钥、不主动联网。
-服务端验签和重试队列按任务清单 P1-16/P1-17 实施。
+服务端参考实现位于 `server/cloud_location_service.py`（同步 HTTP + SQLite；异步队列/重试
+仍为待办 P1-17）。
+
+### 2.5 服务端考勤证据链与可信时间
+
+```bash
+# 启动考勤网关（HMAC 密钥用环境变量或 --secret）
+ATTENDANCE_SHARED_SECRET=change-me python3 server/attendance_server.py --port 8080 \
+  --db attendance.sqlite3 --offices offices.json
+```
+
+- `GET /v1/time` → `{ok, server_time_s, receipt_payload, signature}`，用
+  `verify_receipt(secret, receipt_payload, signature)` 验签后设置 `server_time_verified=true`。
+- `POST /v1/attendance/check-in` 可选字段：`gnss_wifi_imu_consistent`、
+  `server_time_verified`、`integrity_policy`（`default`/`strict`）；`strict` 会阻断所有已知
+  标志及未校验服务器时间。响应含 `integrity_risk_score`、`receipt`、`receipt_payload`、
+  `server_time_s`；服务端数据库自动补列 `integrity_risk_score`、`receipt`。
+- 端侧 Ex2：`ls_attendance_check_in_ex2(...)`（H5 `attendanceCheckInResultEx`，Android
+  `attendanceCheckInEx2`，Swift `AttendanceService.checkInEx2`），传入一致性、服务器时间、
+  integrity 插件名（`"rule_based_integrity"` / `"strict_integrity"`）。
+
+### 2.6 云端围栏/地点/ETA 参考服务
+
+```bash
+CLOUD_LOCATION_SECRET=change-me python3 server/cloud_location_service.py --port 8090 \
+  --db cloud_location.sqlite3
+```
+
+- `POST /v1/cloud/geofence/evaluate`（圆或多边形围栏评估）
+- `POST /v1/cloud/places/observe`（地点访问 dwell 状态机）
+- `POST /v1/cloud/trips/eta`（行程距离/ETA，默认速度 12 m/s）
+- `GET /v1/cloud/events`、`GET /v1/cloud/audit`（SQLite 事件/审计日志）
+- 响应 `signature` 为排除 `signature` 字段后 canonical JSON 的 HMAC-SHA256，可用
+  `CloudLocationService.verify_payload(secret, body_without_signature, signature)` 验签。
+  请求/响应字段与错误码见 `server/cloud_location_service.py` 与对应测试。
 
 ## 3. C ABI 调用速查
 
@@ -118,17 +169,42 @@ ls_engine* engine = ls_engine_create_with_plugin_names_v2(
 
 ls_indoor_state indoor;
 ls_engine_ingest_barometer(engine, t, 1013.25, 1, &indoor);
-// indoor.valid / indoor.floor_known / indoor.floor / indoor.indoor
+// indoor.valid / indoor.floor_known / indoor.floor / indoor.indoor / indoor.floor_id / indoor.source
 
 ls_integrity_decision d;
 ls_integrity_evaluate(LS_INTEGRITY_DEVELOPER_OPTIONS, 1.0, 1, 1, "strict_integrity", &d);
 // d.allowed == 0, d.reason == "developer_options"
 
+// 扩展构造：一次性传入插件名、correction/source_policy/indoor 参数
+ls_extended_engine_config ext = {0};
+ext.base = (ls_engine_config){0};
+ext.base.correction_algorithm = "enu_bias_correction";
+ext.base.source_policy_algorithm = "network_fallback_policy";
+ext.base.indoor_algorithm = "barometric_floor_indoor";
+ext.correction = "enu_bias_correction";
+ext.source_policy = "network_fallback_policy";
+ext.indoor = "barometric_floor_indoor";
+ext.correction_east_m = 0.35;
+ext.correction_accuracy_scale = 0.2;
+ext.source_fallback_after_s = 3.0;
+ext.allow_network_sources = 1;
+ls_engine* engine2 = ls_engine_create_ex(&origin, &ext);
+
+ls_engine_set_correction(engine2, 0.5, -0.2, 0.0, 0.2);
+ls_engine_set_source_policy(engine2, 3.0, 0.85, 1.5, 1);
+ls_engine_calibrate_barometer(engine2, 1013.25);
+ls_engine_ingest_fingerprint(engine2, t, "wifi:corp-hq-f3", &indoor);
+
+int consistent = 0; double gap_m = 0.0;
+ls_source_consistency_check(1, 0, 0, t, 1, 20, 0, t, 150.0, 30.0, &consistent, &gap_m);
+double rtk_scale = ls_rtk_accuracy_scale(4);  // 0.5 (RTK fixed)
+
+ls_engine_destroy(engine2);
 ls_engine_destroy(engine);
 ```
 
 - 旧 `ls_engine_create_with_plugin_names` 仍可用，等价于 v2 的后三个参数传 `NULL`。
-- 查询插件：`ls_algorithm_count/list` 返回 18 个内置插件；`ls_algorithm_default_name(category)`
+- 查询插件：`ls_algorithm_count/list` 返回 19 个内置插件；`ls_algorithm_default_name(category)`
   支持 0..8；`ls_engine_plugin_name` 支持 0..7（integrity 不属于引擎实例）。
 - 旧 `ls_attendance_check_in_ex` 行为不变；`ls_attendance_result` 末尾新增 `integrity_risk_score`。
 
@@ -186,6 +262,9 @@ gh run view <run-id> -R wiseism/location-sdk --log-failed
 | 开发者选项导致 strict 被拒 | `strict_integrity` 会阻断全部标志；开发测试可改用 `rule_based_integrity` |
 | 未知 integrity 插件 | `AttendanceService::check_in` 返回 `INVALID_CONFIG` / `unknown_integrity_algorithm`；检查 `AttendanceConfig::integrity_algorithm` |
 | 云端评估总返回 disabled | 未设置 `LocationClientConfig::cloud_verifier`，或实现返回 `kDisabled/kUnavailable`；检查 `reason` |
+| 云端服务请求返回 unsigned/签名校验失败 | 检查 `CLOUD_LOCATION_SECRET` 是否一致；验签需去掉响应中的 `signature` 字段后对剩余字段做 canonical JSON HMAC |
+| 指纹插件无输出 | 确认选择了 `fingerprint_indoor` 且 `IndoorConfig::fingerprint_zones` 中存在与 `fingerprint_key` 完全相等的配置 |
+| 考勤 strict 返回 `unverified_server_time` | 客户端未完成 `GET /v1/time` 验签，或未把 `server_time_verified` 置为 true；默认策略仅审计不阻断 |
 | 版本断言失败 | 全仓库版本号必须一致：CMakeLists、version.hpp/cpp、pyproject、C API 注释、各端测试与 smoke |
 
 ## 7. 发布与回滚清单

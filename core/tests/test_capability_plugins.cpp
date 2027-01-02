@@ -490,4 +490,50 @@ TEST_CASE(runtime_reconfiguration_calibration_and_c_api_ex) {
   CHECK_EQ(strict_decision.allowed, 0);
   CHECK_EQ(std::string(strict_decision.integrity), std::string("vpn_or_proxy"));
   CHECK_GT(strict_decision.risk_score, 0.0);
+
+  ConsistencyInput single;
+  single.has_gnss = true;
+  ConsistencyResult consistency = evaluate_source_consistency(single);
+  CHECK(consistency.consistent);
+  CHECK_EQ(consistency.reason, std::string("insufficient_sources"));
+
+  ConsistencyInput paired;
+  paired.has_gnss = true;
+  paired.gnss_position_m = Vec2{0.0, 0.0};
+  paired.gnss_timestamp_s = 10.0;
+  paired.has_network = true;
+  paired.network_position_m = Vec2{20.0, 0.0};
+  paired.network_timestamp_s = 12.0;
+  consistency = evaluate_source_consistency(paired);
+  CHECK(consistency.consistent);
+  CHECK_NEAR(consistency.position_gap_m, 20.0, 1e-9);
+  CHECK_EQ(consistency.reason, std::string("ok"));
+
+  paired.network_position_m = Vec2{400.0, 0.0};
+  consistency = evaluate_source_consistency(paired);
+  CHECK(!consistency.consistent);
+  CHECK_EQ(consistency.reason, std::string("position_gap"));
+
+  paired.network_position_m = Vec2{0.0, 0.0};
+  paired.network_timestamp_s = 100.0;
+  consistency = evaluate_source_consistency(paired);
+  CHECK(!consistency.consistent);
+  CHECK_EQ(consistency.reason, std::string("stale_sources"));
+
+  int consistent_flag = 0;
+  double gap_m = 0.0;
+  CHECK_EQ(ls_source_consistency_check(1, 0.0, 0.0, 10.0, 1, 60.0, 0.0, 11.0, 0.0, 0.0,
+                                       &consistent_flag, &gap_m),
+           1);
+  CHECK_EQ(consistent_flag, 1);
+  CHECK_NEAR(gap_m, 60.0, 1e-9);
+  CHECK_NEAR(ls_rtk_accuracy_scale(4), 0.5, 1e-9);
+  CHECK_NEAR(ls_rtk_accuracy_scale(2), 0.8, 1e-9);
+  CHECK_NEAR(ls_rtk_accuracy_scale(5), 0.8, 1e-9);
+  CHECK_NEAR(ls_rtk_accuracy_scale(0), 1.0, 1e-9);
+  CHECK_NEAR(ls_rtk_accuracy_scale(99), 1.0, 1e-9);
+  CHECK_EQ(ls_source_consistency_check(1, 0.0, 0.0, 10.0, 1, 60.0, 0.0, 11.0, 50.0, 30.0,
+                                       &consistent_flag, &gap_m),
+           1);
+  CHECK_EQ(consistent_flag, 0);
 }

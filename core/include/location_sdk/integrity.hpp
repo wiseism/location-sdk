@@ -4,6 +4,7 @@
 #include <string>
 
 #include "location_sdk/algorithm_base.hpp"
+#include "location_sdk/types.hpp"
 
 namespace location_sdk {
 
@@ -84,5 +85,34 @@ class StrictIntegrity : public RuleBasedIntegrity {
   const char* name() const noexcept override { return algorithm_names::kIntegrityStrict; }
   IntegrityDecision evaluate(const IntegritySignals& signals) const override;
 };
+
+/// Cross-source consistency checker: compares a GNSS fix against an
+/// independent network/IMU-derived candidate in the same local ENU frame.
+struct ConsistencyConfig {
+  double max_position_gap_m = 150.0;
+  double max_time_gap_s = 30.0;
+};
+
+struct ConsistencyInput {
+  bool has_gnss = false;
+  Vec2 gnss_position_m{};
+  double gnss_timestamp_s = 0.0;
+  bool has_network = false;
+  Vec2 network_position_m{};
+  double network_timestamp_s = 0.0;
+};
+
+struct ConsistencyResult {
+  bool consistent = true;
+  double position_gap_m = 0.0;
+  double time_gap_s = 0.0;
+  std::string reason = "ok";
+};
+
+/// Returns consistent=true with reason "insufficient_sources" when fewer than
+/// two independent sources are present; otherwise checks timestamp freshness
+/// and positional disagreement against thresholds.
+ConsistencyResult evaluate_source_consistency(const ConsistencyInput& input,
+                                               const ConsistencyConfig& config = ConsistencyConfig{});
 
 }  // namespace location_sdk

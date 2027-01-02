@@ -9,6 +9,20 @@ bool valid_scale(double scale) noexcept { return std::isfinite(scale) && scale >
 
 }  // namespace
 
+double rtk_accuracy_scale(RtkFixQuality quality) noexcept {
+  switch (quality) {
+    case RtkFixQuality::kFixed:
+      return 0.5;
+    case RtkFixQuality::kFloat:
+    case RtkFixQuality::kDifferential:
+      return 0.8;
+    case RtkFixQuality::kSingle:
+    case RtkFixQuality::kNone:
+    default:
+      return 1.0;
+  }
+}
+
 PassThroughCorrection::PassThroughCorrection(const CorrectionConfig& config) : config_(config) {}
 
 bool PassThroughCorrection::correct(const PositionMeasurement& input, const GeoPoint& /*origin*/,

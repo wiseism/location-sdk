@@ -562,6 +562,16 @@ class AttendanceGateway:
         }
         return (200 if status in ("SUCCESS", "OUTSIDE") else http_status), body
 
+    def server_time(self) -> Dict[str, Any]:
+        """Trusted server clock ticket for clients to verify/correct device time."""
+        payload = {"server_time_s": float(self.now_fn())}
+        return {
+            "ok": True,
+            "server_time_s": payload["server_time_s"],
+            "receipt_payload": payload,
+            "signature": sign_receipt(self.secret, payload),
+        }
+
     def list_records(self, user_id: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
         limit = max(1, min(int(limit), 200))
         with self._lock:
@@ -604,6 +614,9 @@ class AttendanceRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/healthz":
             self._send_json(200, {"ok": True, "service": "attendance-gateway"})
+            return
+        if parsed.path == "/v1/time":
+            self._send_json(200, self.server.gateway.server_time())
             return
         if parsed.path == "/v1/attendance/records":
             query = parse_qs(parsed.query)

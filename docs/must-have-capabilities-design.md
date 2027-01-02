@@ -14,9 +14,11 @@
 
 本文档是这六项能力的总体设计；`docs/must-have-capabilities-tasks.md` 记录拆分后的
 任务与状态，`docs/must-have-capabilities-runbook.md` 给出接入、验证、排障与发布操作。
-v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 + C ABI 扩展 + 核心测试”，
-保持旧五类插件与旧调用路径完全兼容；平台端完整新方法绑定、真实差分/网络定位/
-指纹/云端服务适配在任务清单中按阶段推进。
+v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 + C ABI 扩展 + 核心测试”；
+P1 已继续补齐运行时重配置、气压校准、指纹插件、室内地图/POI 协议、多源一致性检查、RTK
+质量映射、证据链签名回执、可信服务器时间票据、云端围栏/地点访问/ETA/审计服务，并把新
+能力暴露到 C ABI、H5、Android 与 Swift 统一 API。真实设备系统检测器/厂商差分协议/生产
+分发与合规材料仍按任务清单中的 `[~]`/`[ ]` 项由宿主或产品化流程完成。
 
 ## 2. 设计原则
 
@@ -75,7 +77,7 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
 | geofence | 4 | `GeofenceAlgorithm` | `GeofenceConfig` | **hysteresis_sdf** / instant_geofence | 已有 |
 | correction | 5 | `CorrectionAlgorithm` | `CorrectionConfig` | **pass_through_correction** / enu_bias_correction | v0.4.0 |
 | source_policy | 6 | `SourcePolicyAlgorithm` | `SourcePolicyConfig` | **strict_source_policy** / network_fallback_policy | v0.4.0 |
-| indoor | 7 | `IndoorAlgorithm` | `IndoorConfig` | **pass_through_indoor** / barometric_floor_indoor | v0.4.0 |
+| indoor | 7 | `IndoorAlgorithm` | `IndoorConfig` | **pass_through_indoor** / barometric_floor_indoor / fingerprint_indoor | v0.4.0 |
 | integrity | 8 | `IntegrityAlgorithm` | `IntegrityConfig` | **rule_based_integrity** / strict_integrity | v0.4.0 |
 
 ### 4.1 correction（高精度差分插件）
@@ -91,6 +93,11 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
   服务当前 fix 对应的 ENU/测站偏移并填充 `CorrectionOutcome`，在创建引擎前通过
   `AlgorithmRegistry::register_correction` 注册，再用 `EngineConfig::correction_algorithm` 选择。
   核心不依赖任何厂商网络 SDK，也不需要为每个厂商改引擎链路。
+- P1 扩展：`CorrectionAlgorithm::update_config` 支持运行时更新偏移与 `accuracy_scale`
+  （`LocationEngine::update_correction_config`、C ABI `ls_engine_set_correction`、各端
+  `setCorrection`）。新增 `RtkFixQuality` 与 `rtk_accuracy_scale`（fixed=0.5、
+  float/differential=0.8、single/none=1.0），适配层可据差分服务质量动态设置
+  `CorrectionConfig::accuracy_scale`；C ABI 对应 `ls_rtk_accuracy_scale`。
 
 ### 4.2 source_policy（网络定位兜底插件）
 
@@ -119,8 +126,20 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
   `h = 44330 * (1 - (p/p0)^(1/5.255))` 加 `reference_altitude_m` 得相对高度；
   `floor = round(h / floor_height_m)`；切换楼层时需超过半层高度 + 气压回差（hPa×8 近似为米）。
   `indoor_hint` 决定 `indoor` 与置信度（室内 0.9、室外 0.8、未知 0）。
-- 扩展方向：地磁/Wi‑Fi/BLE 指纹、室内地图/POI 协议作为新的 `IndoorAlgorithm` 或输入扩展；
-  当前版本不内置指纹库和地图数据，避免核心膨胀。
+- 扩展方向：地磁/Wi‑Fi/BLE 指纹、室内地图/POI 协议作为新的 `IndoorAlgorithm` 或输入扩展。
+- P1 扩展：
+  - `FingerprintIndoor`（插件名 `fingerprint_indoor`）：配置 `IndoorConfig::fingerprint_zones`
+    （`FingerprintZone{fingerprint_key, floor_id, floor, building_id, area_id, confidence}`），
+    输入 `EnvironmentSample::fingerprint_key` 做精确匹配，输出对应楼层/区域/置信度并把
+    `IndoorState::source` 设为 `fingerprint`；未命中时状态无效。
+  - `IndoorConfig` 新增 `fingerprint_zones`；`IndoorState` 新增 `floor_id`、`source`。
+  - 气压运行时校准：`LocationEngine::calibrate_barometer(reference_pressure_hpa)` /
+    C ABI `ls_engine_calibrate_barometer` / 各端 `calibrateBarometer` 更新参考气压；
+    `floor_height_m` 与 `pressure_hysteresis_hpa` 在启动配置 `IndoorConfig` 或
+    `ls_extended_engine_config` 中设置。
+  - 室内地图协议：`IndoorMap` 管理楼层（拒绝重复 floor_id/楼层数字）与 `IndoorPoi`
+    （拒绝空/重复 id），提供 `nearest_poi(position, floor, max_radius_m)` 最近 POI 查询；
+    当前为 core C++ 协议，宿主可将其数据从自有室内地图系统导入。
 
 ### 4.4 integrity（防作弊证据链插件）
 
@@ -139,8 +158,20 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
 - `AttendanceConfig` 新增 `integrity` 配置与 `integrity_algorithm` 名称；`AttendancePunch`
   新增一致性与服务器时间字段；`AttendanceResult` 新增 `integrity_risk_score`，C ABI
   `ls_attendance_result` 末尾追加同名字段，旧字段布局不变。
-- 服务端签名审计：Phase 2 由云端 `CloudFenceVerifier`/服务端 SDK 实现，核心只透传
-  `integrity` 文本与风险分，不内置密钥。
+- 服务端证据链与签名审计（`server/attendance_server.py`）：
+  - 标志位扩展 VPN/代理（1<<6）、MockTime（1<<7）；可选字段 `gnss_wifi_imu_consistent`、
+    `server_time_verified`、`integrity_policy`（`default`/`strict`）纳入 HMAC 签名载荷。
+  - `strict` 策略阻断所有已知标志及 `server_time_verified=false`；默认策略审计 VPN/MockTime/
+    Developer/USB 并生成 `integrity_risk_score`（标志数*0.2 + 不一致*0.4 + 低 trust*0.3 +
+    未校验时间*0.2，截断 [0,1]）。
+  - 打卡响应返回 `receipt`/`receipt_payload`（HMAC-SHA256 签名证据包），`verify_receipt`
+    可验签；SQLite 自动迁移 `integrity_risk_score`、`receipt` 列。
+  - `GET /v1/time` 返回可信服务器时间票据（`server_time_s` + 签名载荷），客户端验签后用于
+    设置 `server_time_verified`。
+- 多源一致性检查（`integrity.hpp/.cpp`）：`evaluate_source_consistency` 比较 GNSS 与网络/IMU
+  候选在本地 ENU 的位置差（默认阈值 150 m）和时间差（默认 30 s）；缺少任一来源时返回
+  `consistent=true, reason=insufficient_sources`，超时返回 `stale_sources`，超距返回
+  `position_gap`。C ABI `ls_source_consistency_check` 输出一致性标志与位置差。
 
 ### 4.5 cloud（云端可选能力契约）
 
@@ -151,7 +182,16 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
 - `DisabledCloudFenceVerifier` 默认关闭；`LocationClientConfig::cloud_verifier` 为空时
   `LocationClient::verify_fence_cloud` 直接返回 `kDisabled`（reason `no_cloud_verifier`）。
 - 该契约覆盖服务端多边形围栏、地点访问、行程/ETA、事件签名与审计日志的接入点；
-  具体 HTTP/队列/重试和服务端实现放在 Phase 2，不进入定位核心的同步路径。
+  核心保持离线，服务端参考实现位于 `server/cloud_location_service.py`：
+  - `CloudLocationService`：`register_fence`（圆/多边形围栏）、`evaluate_geofence`、
+    `register_place`/`observe_place`（地点访问 dwell 状态机：OUTSIDE/ENTERED/DWELLING/
+    VISIT_CONFIRMED/EXITED）、`estimate_trip`（距离/ETA，默认速度 12 m/s）、
+    `list_events`/`list_audit`、`sign_payload`/`verify_payload`（排除 `signature` 后 canonical
+    JSON 的 HMAC 签名）。
+  - HTTP 路由：`POST /v1/cloud/geofence/evaluate`、`/v1/cloud/places/observe`、
+    `/v1/cloud/trips/eta`，`GET /v1/cloud/events`、`/v1/cloud/audit`、`/healthz`。
+  - 默认 SQLite 存储事件与审计日志；响应字段中含 `signature`，调用方用共享密钥验签。
+  - 异步队列/重试、幂等键与各端非阻塞客户端仍未实现（任务清单 P1-17）。
 
 ## 5. C ABI 与跨平台兼容
 
@@ -164,14 +204,29 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
 - `ls_integrity_evaluate(flags, trust, consistent, server_time_verified, algorithm_name, out)`。
 - `ls_attendance_result` 末尾追加 `integrity_risk_score`；`ls_attendance_integrity_flag`
   追加 `LS_INTEGRITY_VPN_OR_PROXY`、`LS_INTEGRITY_MOCK_TIME`。
-- `ls_algorithm_count/list/default_name` 自动覆盖 9 类共 18 个内置插件。
+- `ls_algorithm_count/list/default_name` 自动覆盖 9 类共 19 个内置插件。
+
+P1 C ABI 追加（旧函数与结构体前缀保持兼容）：
+
+- `ls_extended_engine_config` + `ls_engine_create_ex`：一次配置 8 个插件名、correction
+  ENU/scale、source_policy 参数（`fallback_after_s`/`network_trust_scale`/
+  `network_accuracy_scale`/`allow_network_sources`）、室内参考气压/层高/回差。
+- `ls_engine_set_correction`、`ls_engine_set_source_policy`、`ls_engine_calibrate_barometer`、
+  `ls_engine_ingest_barometer`、`ls_engine_ingest_fingerprint`。
+- `ls_indoor_state` 末尾追加 `floor_id[32]`、`source[32]`。
+- `ls_integrity_evaluate_ex`、`ls_attendance_check_in_ex2`（一致性、服务器时间、integrity 插件名）。
+- `ls_source_consistency_check`、`ls_rtk_accuracy_scale`。
 
 跨平台状态：
 
-- Kotlin `AlgorithmCategory`、Swift `AlgorithmCategory`、ObjC `LSAlgorithmCategory`、H5
-  `AlgorithmCategory` 已补充新枚举值，算法目录能识别新类别。
-- Android/iOS/H5 的新方法完整包装（barometer、integrity evaluate、v2 创建）在任务清单
-  Phase 1 继续补齐；旧统一 API 调用路径不变，WASM/NDK/Xcode 构建保持兼容。
+- Kotlin `EnginePlugins`/`UnifiedApi` 新增 Correction/SourcePolicy/Indoor 配置、IndoorState、
+  IntegrityDecision，统一 API 提供 `setCorrection`/`setSourcePolicy`/`calibrateBarometer`/
+  `ingestBarometer`/`ingestFingerprint`/`indoorState`/`integrityEvaluate`/Ex2 考勤；JNI 旧函数
+  输出格式不变，新能力通过独立 V2/Ex2 导出函数提供。
+- Swift `LocationSDK.swift` 已对齐同类新结构与方法（含 extended create、Ex2 考勤）；
+  ObjC 旧 wrapper 保留 5 插件属性并依赖 C ABI 向后兼容，新能力可通过 C ABI 或 Swift 使用。
+- H5 WASM/TS 已暴露同名扩展构造器与方法，`smoke.cjs` 覆盖新能力断言。
+- Android/iOS 真实气压传感器与系统完整性检测器接入由宿主/Demo 周期采样后调用上述 API。
 
 ## 6. 安全、隐私与合规要点
 
@@ -188,5 +243,8 @@ v0.4.0 先落地“核心插件契约 + 5 个新类别 + 内置可运行实现 +
   policy 兜底/拒绝、气压楼层与回差、integrity 默认/严格/一致性/未知插件、cloud 可选契约、
   C ABI v2/气压计/integrity evaluate/risk score。
 - 已知边界：当前 `BarometricFloorIndoor` 只依据气压与可选 indoor_hint；真实室内外判定需
-  Wi‑Fi/BLE/地磁指纹或宿主提示；当前 `NetworkFallbackPolicy` 不主动发起网络定位请求，
-  只做策略决策；RTK 适配器与服务端签名审计尚未落地。
+  Wi‑Fi/BLE/地磁指纹或宿主提示；`FingerprintIndoor` 使用精确指纹键匹配，未内置
+  Wi‑Fi/BLE/地磁扫描器与指纹相似度检索；`NetworkFallbackPolicy` 不主动发起网络定位请求，
+  只做策略决策；千寻/六分/Point One 等差分服务网络客户端与账号协议需由宿主或自定义
+  `CorrectionAlgorithm` 实现；云端服务为同步 HTTP + SQLite 参考实现，未含生产级异步队列、
+  TLS 终止、密钥托管、限流与日志轮转；Maven/CocoaPods/SPM/npm 分发与真机回归未完成。

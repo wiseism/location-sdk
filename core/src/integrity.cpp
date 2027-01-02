@@ -87,4 +87,39 @@ IntegrityDecision StrictIntegrity::evaluate(const IntegritySignals& signals) con
   return decision;
 }
 
+ConsistencyResult evaluate_source_consistency(const ConsistencyInput& input,
+                                               const ConsistencyConfig& config) {
+  ConsistencyResult result;
+  if (!input.has_gnss || !input.has_network) {
+    result.consistent = true;
+    result.reason = "insufficient_sources";
+    return result;
+  }
+  const double dx = input.gnss_position_m.x - input.network_position_m.x;
+  const double dy = input.gnss_position_m.y - input.network_position_m.y;
+  result.position_gap_m = std::hypot(dx, dy);
+  result.time_gap_s = std::fabs(input.gnss_timestamp_s - input.network_timestamp_s);
+  const double max_gap =
+      std::isfinite(config.max_position_gap_m) && config.max_position_gap_m > 0.0
+          ? config.max_position_gap_m
+          : 150.0;
+  const double max_time =
+      std::isfinite(config.max_time_gap_s) && config.max_time_gap_s > 0.0
+          ? config.max_time_gap_s
+          : 30.0;
+  if (result.time_gap_s > max_time) {
+    result.consistent = false;
+    result.reason = "stale_sources";
+    return result;
+  }
+  if (result.position_gap_m > max_gap) {
+    result.consistent = false;
+    result.reason = "position_gap";
+    return result;
+  }
+  result.consistent = true;
+  result.reason = "ok";
+  return result;
+}
+
 }  // namespace location_sdk
