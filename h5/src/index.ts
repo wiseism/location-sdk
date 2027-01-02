@@ -55,6 +55,10 @@ export const AlgorithmCategory = {
   FILTER: 2,
   PDR: 3,
   GEOFENCE: 4,
+  CORRECTION: 5,
+  SOURCE_POLICY: 6,
+  INDOOR: 7,
+  INTEGRITY: 8,
 } as const;
 
 export const PositionSource = {

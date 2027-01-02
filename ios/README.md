@@ -60,7 +60,7 @@ if let est = engine.ingest(timestamp: Date().timeIntervalSince1970,
 两者都在 `.github/workflows/ios.yml` 中做 iOS SDK 级类型检查，并在 macOS host
 运行打卡 smoke tests（`ios_objc_attendance_report.json`、`ios_mixed_attendance_report.json`）。
 
-## 统一对外 API（v0.3.0，Mars 风格）
+## 统一对外 API（v0.4.0，Mars 风格）
 
 - Swift：`LocationSdk.createClient(ClientConfig)` → `LocationClient`，统一
   `ingest` / `ingestNmea` / `ingestImu` / `addCircleFence` / `addPolygonFence` /
@@ -75,7 +75,7 @@ if let est = engine.ingest(timestamp: Date().timeIntervalSince1970,
 
 详见 [../docs/unified_api.md](../docs/unified_api.md)。
 
-## 可插拔算法（v0.3.0）
+## 可插拔算法（v0.4.0）
 
 - Swift：`LocationEngine(origin:plugins:)` + `EnginePlugins`，`engine.activePlugins()`、
   `engine.isValid`、`LocationEngine.availableAlgorithms()`；未知插件返回无效引擎而非崩溃。

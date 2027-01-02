@@ -4,8 +4,10 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 
+#include "location_sdk/algorithm_registry.hpp"
 #include "location_sdk/geofence.hpp"
 #include "location_sdk/location_engine.hpp"
 #include "location_sdk/outlier_detector.hpp"
@@ -56,17 +58,6 @@ std::string normalize_address_text(const std::string& text, const GeoPoint& poin
 }
 
 }  // namespace
-
-const char* integrity_flag_name(std::uint32_t flags) {
-  if (flags & kIntegrityMockLocation) return "mock_location";
-  if (flags & kIntegrityVirtualLocationApp) return "virtual_location_app";
-  if (flags & kIntegrityRootedOrJailbroken) return "rooted_or_jailbroken";
-  if (flags & kIntegrityEmulator) return "emulator";
-  if (flags & kIntegrityDeveloperOptions) return "developer_options";
-  if (flags & kIntegrityUsbDebugging) return "usb_debugging";
-  if (flags != kIntegrityOk) return "unknown_integrity_flag";
-  return "ok";
-}
 
 std::string format_utc_iso8601(double timestamp_s) {
   if (!std::isfinite(timestamp_s)) {
@@ -155,17 +146,28 @@ AttendanceResult AttendanceService::check_in(const AttendancePunch& punch) const
     result.reason = "invalid_user_or_position_or_accuracy";
     return finalize();
   }
-  const std::uint32_t blocking_flags = kIntegrityMockLocation | kIntegrityVirtualLocationApp |
-                                       kIntegrityRootedOrJailbroken | kIntegrityEmulator;
-  if ((punch.integrity_flags & blocking_flags) != kIntegrityOk) {
-    result.status = "REJECTED_INTEGRITY";
-    result.reason = result.integrity;
+  const std::string integrity_name =
+      config_.integrity_algorithm.empty()
+          ? AlgorithmRegistry::instance().default_name(AlgorithmCategory::kIntegrity)
+          : config_.integrity_algorithm;
+  std::unique_ptr<IntegrityAlgorithm> integrity =
+      AlgorithmRegistry::instance().create_integrity(integrity_name, config_.integrity);
+  if (!integrity) {
+    result.status = "INVALID_CONFIG";
+    result.reason = "unknown_integrity_algorithm";
     return finalize();
   }
-  if (punch.trust < 0.5) {
+  IntegritySignals signals;
+  signals.flags = punch.integrity_flags;
+  signals.trust = punch.trust;
+  signals.gnss_wifi_imu_consistent = punch.gnss_wifi_imu_consistent;
+  signals.server_time_verified = punch.server_time_verified;
+  const IntegrityDecision decision = integrity->evaluate(signals);
+  result.integrity = decision.integrity;
+  result.integrity_risk_score = decision.risk_score;
+  if (!decision.allowed) {
     result.status = "REJECTED_INTEGRITY";
-    result.reason = "untrusted_source";
-    result.integrity = "untrusted_source";
+    result.reason = decision.reason;
     return finalize();
   }
 

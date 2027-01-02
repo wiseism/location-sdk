@@ -57,6 +57,42 @@ void AlgorithmRegistry::register_geofence(const std::string& name, const std::st
   if (is_default || geofence_default_.empty()) geofence_default_ = name;
 }
 
+void AlgorithmRegistry::register_correction(const std::string& name, const std::string& description,
+                                            CorrectionFactory factory, bool is_default) {
+  if (name.empty() || !factory) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  correction_factories_[name] = std::move(factory);
+  correction_descriptions_[name] = description;
+  if (is_default || correction_default_.empty()) correction_default_ = name;
+}
+
+void AlgorithmRegistry::register_source_policy(const std::string& name, const std::string& description,
+                                               SourcePolicyFactory factory, bool is_default) {
+  if (name.empty() || !factory) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  source_policy_factories_[name] = std::move(factory);
+  source_policy_descriptions_[name] = description;
+  if (is_default || source_policy_default_.empty()) source_policy_default_ = name;
+}
+
+void AlgorithmRegistry::register_indoor(const std::string& name, const std::string& description,
+                                        IndoorFactory factory, bool is_default) {
+  if (name.empty() || !factory) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  indoor_factories_[name] = std::move(factory);
+  indoor_descriptions_[name] = description;
+  if (is_default || indoor_default_.empty()) indoor_default_ = name;
+}
+
+void AlgorithmRegistry::register_integrity(const std::string& name, const std::string& description,
+                                           IntegrityFactory factory, bool is_default) {
+  if (name.empty() || !factory) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  integrity_factories_[name] = std::move(factory);
+  integrity_descriptions_[name] = description;
+  if (is_default || integrity_default_.empty()) integrity_default_ = name;
+}
+
 std::unique_ptr<OutlierAlgorithm> AlgorithmRegistry::create_outlier(const std::string& name,
                                                                      const OutlierConfig& config) const {
   OutlierFactory factory;
@@ -122,6 +158,58 @@ std::unique_ptr<GeofenceAlgorithm> AlgorithmRegistry::create_geofence(
   return factory ? factory(fence, config) : nullptr;
 }
 
+std::unique_ptr<CorrectionAlgorithm> AlgorithmRegistry::create_correction(
+    const std::string& name, const CorrectionConfig& config) const {
+  CorrectionFactory factory;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string& selected = name.empty() ? correction_default_ : name;
+    const auto it = correction_factories_.find(selected);
+    if (it == correction_factories_.end()) return nullptr;
+    factory = it->second;
+  }
+  return factory ? factory(config) : nullptr;
+}
+
+std::unique_ptr<SourcePolicyAlgorithm> AlgorithmRegistry::create_source_policy(
+    const std::string& name, const SourcePolicyConfig& config) const {
+  SourcePolicyFactory factory;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string& selected = name.empty() ? source_policy_default_ : name;
+    const auto it = source_policy_factories_.find(selected);
+    if (it == source_policy_factories_.end()) return nullptr;
+    factory = it->second;
+  }
+  return factory ? factory(config) : nullptr;
+}
+
+std::unique_ptr<IndoorAlgorithm> AlgorithmRegistry::create_indoor(const std::string& name,
+                                                                   const IndoorConfig& config) const {
+  IndoorFactory factory;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string& selected = name.empty() ? indoor_default_ : name;
+    const auto it = indoor_factories_.find(selected);
+    if (it == indoor_factories_.end()) return nullptr;
+    factory = it->second;
+  }
+  return factory ? factory(config) : nullptr;
+}
+
+std::unique_ptr<IntegrityAlgorithm> AlgorithmRegistry::create_integrity(
+    const std::string& name, const IntegrityConfig& config) const {
+  IntegrityFactory factory;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string& selected = name.empty() ? integrity_default_ : name;
+    const auto it = integrity_factories_.find(selected);
+    if (it == integrity_factories_.end()) return nullptr;
+    factory = it->second;
+  }
+  return factory ? factory(config) : nullptr;
+}
+
 std::string AlgorithmRegistry::default_name(AlgorithmCategory category) const {
   std::lock_guard<std::mutex> lock(mutex_);
   switch (category) {
@@ -135,6 +223,14 @@ std::string AlgorithmRegistry::default_name(AlgorithmCategory category) const {
       return pdr_default_;
     case AlgorithmCategory::kGeofence:
       return geofence_default_;
+    case AlgorithmCategory::kCorrection:
+      return correction_default_;
+    case AlgorithmCategory::kSourcePolicy:
+      return source_policy_default_;
+    case AlgorithmCategory::kIndoor:
+      return indoor_default_;
+    case AlgorithmCategory::kIntegrity:
+      return integrity_default_;
   }
   return {};
 }
@@ -152,6 +248,14 @@ bool AlgorithmRegistry::has(AlgorithmCategory category, const std::string& name)
       return pdr_factories_.find(name) != pdr_factories_.end();
     case AlgorithmCategory::kGeofence:
       return geofence_factories_.find(name) != geofence_factories_.end();
+    case AlgorithmCategory::kCorrection:
+      return correction_factories_.find(name) != correction_factories_.end();
+    case AlgorithmCategory::kSourcePolicy:
+      return source_policy_factories_.find(name) != source_policy_factories_.end();
+    case AlgorithmCategory::kIndoor:
+      return indoor_factories_.find(name) != indoor_factories_.end();
+    case AlgorithmCategory::kIntegrity:
+      return integrity_factories_.find(name) != integrity_factories_.end();
   }
   return false;
 }
@@ -187,6 +291,18 @@ std::vector<AlgorithmDescriptor> AlgorithmRegistry::list(AlgorithmCategory categ
     case AlgorithmCategory::kGeofence:
       append(geofence_factories_, geofence_descriptions_, geofence_default_);
       break;
+    case AlgorithmCategory::kCorrection:
+      append(correction_factories_, correction_descriptions_, correction_default_);
+      break;
+    case AlgorithmCategory::kSourcePolicy:
+      append(source_policy_factories_, source_policy_descriptions_, source_policy_default_);
+      break;
+    case AlgorithmCategory::kIndoor:
+      append(indoor_factories_, indoor_descriptions_, indoor_default_);
+      break;
+    case AlgorithmCategory::kIntegrity:
+      append(integrity_factories_, integrity_descriptions_, integrity_default_);
+      break;
   }
   return out;
 }
@@ -195,7 +311,9 @@ std::vector<AlgorithmDescriptor> AlgorithmRegistry::list_all() const {
   std::vector<AlgorithmDescriptor> all;
   for (const AlgorithmCategory category : {AlgorithmCategory::kOutlier, AlgorithmCategory::kFusion,
                                            AlgorithmCategory::kFilter, AlgorithmCategory::kPdr,
-                                           AlgorithmCategory::kGeofence}) {
+                                           AlgorithmCategory::kGeofence, AlgorithmCategory::kCorrection,
+                                           AlgorithmCategory::kSourcePolicy, AlgorithmCategory::kIndoor,
+                                           AlgorithmCategory::kIntegrity}) {
     std::vector<AlgorithmDescriptor> entries = list(category);
     all.insert(all.end(), std::make_move_iterator(entries.begin()),
                std::make_move_iterator(entries.end()));

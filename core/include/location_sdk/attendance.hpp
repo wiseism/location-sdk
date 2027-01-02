@@ -4,6 +4,7 @@
 #include <string>
 
 #include "location_sdk/coordinates.hpp"
+#include "location_sdk/integrity.hpp"
 #include "location_sdk/types.hpp"
 
 namespace location_sdk {
@@ -18,23 +19,10 @@ struct AttendanceConfig {
   GeoPoint office;          ///< Office center in WGS-84.
   double radius_m = 50.0;   ///< Allowed radius x in meters (must be finite and > 0).
   std::string office_name;  ///< Optional human-readable office label.
+  IntegrityConfig integrity;  ///< Anti-cheat rule configuration.
+  /// Pluggable integrity evaluator name; empty selects the category default.
+  std::string integrity_algorithm = algorithm_names::kIntegrityDefault;
 };
-
-/// Device integrity flags reported by the client. Non-zero flags cause
-/// AttendanceService to reject the punch with status REJECTED_INTEGRITY and
-/// the first flag name as reason; the record still includes the audit field.
-enum AttendanceIntegrityFlag : std::uint32_t {
-  kIntegrityOk = 0u,
-  kIntegrityMockLocation = 1u << 0,
-  kIntegrityDeveloperOptions = 1u << 1,
-  kIntegrityUsbDebugging = 1u << 2,
-  kIntegrityEmulator = 1u << 3,
-  kIntegrityRootedOrJailbroken = 1u << 4,
-  kIntegrityVirtualLocationApp = 1u << 5
-};
-
-/// Returns the first set integrity flag name (e.g. "mock_location"), or "ok".
-const char* integrity_flag_name(std::uint32_t flags);
 
 /// One check-in request passed to AttendanceService.
 struct AttendancePunch {
@@ -46,6 +34,10 @@ struct AttendancePunch {
   PositionSource source = PositionSource::kGnss;
   double trust = 1.0;
   std::uint32_t integrity_flags = kIntegrityOk;  ///< Client device integrity flags.
+  /// GNSS/Wi-Fi/IMU consistency check result from the evidence chain.
+  bool gnss_wifi_imu_consistent = true;
+  /// Whether the punch timestamp was checked against a trusted server clock.
+  bool server_time_verified = true;
   std::string address_text;  ///< Optional reverse-geocoded address; coordinate text used when blank.
 };
 
@@ -62,6 +54,7 @@ struct AttendanceResult {
   double accuracy_m = 0.0;
   GeoPoint position;
   std::string integrity;  ///< "ok" or first integrity flag (e.g. "mock_location").
+  double integrity_risk_score = 0.0;  ///< Heuristic risk in [0, 1].
   std::string plain_text;  ///< One-line plain-text record, no trailing newline.
 };
 

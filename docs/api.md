@@ -8,7 +8,7 @@
 
 | 函数 | 说明 |
 |---|---|
-| `const char* ls_version(void)` | 返回版本字符串，如 `"0.3.0"` |
+| `const char* ls_version(void)` | 返回版本字符串，如 `"0.4.0"` |
 | `const char* ls_last_error(void)` | 返回线程局部最近一次失败原因，成功创建后清空 |
 | `int ls_algorithm_count(void)` | 已注册算法总数（五类合计） |
 | `int ls_algorithm_list(ls_algorithm_info* out, int max_count)` | 写入算法描述符，返回写入条数 |

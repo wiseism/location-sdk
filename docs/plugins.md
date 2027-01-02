@@ -1,4 +1,4 @@
-# 全平台可插拔算法 SDK（v0.3.0）
+# 全平台可插拔算法 SDK（v0.4.0）
 
 从 `sdk/pluggable-platform` 分支起，`location-sdk` 不再把算法写死在
 `LocationEngine` 的成员变量里，而是把每个算法抽象为可替换插件：引擎构造时按名称

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,7 +73,11 @@ bool validate_engine_plugins(const location_sdk::EngineConfig& cfg) {
          check(location_sdk::AlgorithmCategory::kFusion, cfg.fusion_algorithm, "fusion") &&
          check(location_sdk::AlgorithmCategory::kFilter, cfg.filter_algorithm, "filter") &&
          check(location_sdk::AlgorithmCategory::kPdr, cfg.pdr_algorithm, "pdr") &&
-         check(location_sdk::AlgorithmCategory::kGeofence, cfg.geofence_algorithm, "geofence");
+         check(location_sdk::AlgorithmCategory::kGeofence, cfg.geofence_algorithm, "geofence") &&
+         check(location_sdk::AlgorithmCategory::kCorrection, cfg.correction_algorithm, "correction") &&
+         check(location_sdk::AlgorithmCategory::kSourcePolicy, cfg.source_policy_algorithm,
+               "source_policy") &&
+         check(location_sdk::AlgorithmCategory::kIndoor, cfg.indoor_algorithm, "indoor");
 }
 
 ls_engine* create_engine(const ls_geo_point* origin, const location_sdk::EngineConfig& cfg) {
@@ -96,7 +101,7 @@ ls_engine* create_engine(const ls_geo_point* origin, const location_sdk::EngineC
 }
 
 bool valid_algorithm_category(int category, location_sdk::AlgorithmCategory* out) {
-  if (out == nullptr || category < 0 || category > 4) return false;
+  if (out == nullptr || category < 0 || category > 8) return false;
   *out = static_cast<location_sdk::AlgorithmCategory>(category);
   return true;
 }
@@ -113,6 +118,14 @@ std::string plugin_name_for(const location_sdk::EngineConfig& cfg, location_sdk:
       return cfg.pdr_algorithm;
     case location_sdk::AlgorithmCategory::kGeofence:
       return cfg.geofence_algorithm;
+    case location_sdk::AlgorithmCategory::kCorrection:
+      return cfg.correction_algorithm;
+    case location_sdk::AlgorithmCategory::kSourcePolicy:
+      return cfg.source_policy_algorithm;
+    case location_sdk::AlgorithmCategory::kIndoor:
+      return cfg.indoor_algorithm;
+    case location_sdk::AlgorithmCategory::kIntegrity:
+      return {};
   }
   return {};
 }
@@ -147,6 +160,18 @@ location_sdk::GeofenceConfig make_geofence_config(int64_t min_dwell_ms, int64_t 
   cfg.enter_margin_m = enter_margin_m;
   cfg.exit_margin_m = exit_margin_m;
   return cfg;
+}
+
+void fill_indoor_state(const location_sdk::IndoorState& src, ls_indoor_state* dst) {
+  if (dst == nullptr) return;
+  std::memset(dst, 0, sizeof(*dst));
+  dst->valid = src.valid ? 1 : 0;
+  dst->floor_known = src.floor_known ? 1 : 0;
+  dst->floor = src.floor;
+  dst->indoor = src.indoor ? 1 : 0;
+  dst->indoor_confidence = src.indoor_confidence;
+  dst->relative_altitude_m = src.relative_altitude_m;
+  dst->pressure_hpa = src.pressure_hpa;
 }
 
 }  // namespace
@@ -204,6 +229,15 @@ ls_engine* ls_engine_create_with_config(const ls_geo_point* origin, const ls_eng
 ls_engine* ls_engine_create_with_plugin_names(const ls_geo_point* origin, const ls_engine_config* config,
                                               const char* outlier, const char* fusion, const char* filter,
                                               const char* pdr, const char* geofence) {
+  return ls_engine_create_with_plugin_names_v2(origin, config, outlier, fusion, filter, pdr, geofence,
+                                               nullptr, nullptr, nullptr);
+}
+
+ls_engine* ls_engine_create_with_plugin_names_v2(const ls_geo_point* origin,
+                                                 const ls_engine_config* config, const char* outlier,
+                                                 const char* fusion, const char* filter, const char* pdr,
+                                                 const char* geofence, const char* correction,
+                                                 const char* source_policy, const char* indoor) {
   clear_last_error();
   location_sdk::EngineConfig cfg = make_engine_config(config);
   cfg.outlier_algorithm = optional_cstr(outlier);
@@ -211,6 +245,9 @@ ls_engine* ls_engine_create_with_plugin_names(const ls_geo_point* origin, const 
   cfg.filter_algorithm = optional_cstr(filter);
   cfg.pdr_algorithm = optional_cstr(pdr);
   cfg.geofence_algorithm = optional_cstr(geofence);
+  cfg.correction_algorithm = optional_cstr(correction);
+  cfg.source_policy_algorithm = optional_cstr(source_policy);
+  cfg.indoor_algorithm = optional_cstr(indoor);
   return create_engine(origin, cfg);
 }
 
@@ -337,6 +374,25 @@ int ls_engine_poll_geofence_events(ls_engine* engine, ls_geofence_event* out_eve
   return written;
 }
 
+int ls_engine_ingest_barometer(ls_engine* engine, double timestamp_s, double pressure_hpa,
+                               int indoor_hint, ls_indoor_state* out) {
+  if (engine == nullptr || out == nullptr) return 0;
+  location_sdk::EnvironmentSample sample;
+  sample.timestamp_s = timestamp_s;
+  sample.pressure_hpa = pressure_hpa;
+  sample.has_pressure = true;
+  sample.indoor_hint = indoor_hint;
+  const location_sdk::IndoorState state = engine->engine.ingest_environment(sample);
+  fill_indoor_state(state, out);
+  return 1;
+}
+
+int ls_engine_indoor_state(const ls_engine* engine, ls_indoor_state* out) {
+  if (engine == nullptr || out == nullptr) return 0;
+  fill_indoor_state(engine->engine.indoor_state(), out);
+  return 1;
+}
+
 int ls_attendance_check_in(const ls_geo_point* office, const char* office_name, double radius_m,
                            const char* user_id, const ls_geo_point* position, double timestamp_s,
                            const char* timestamp_text, double horizontal_accuracy_m, int source,
@@ -387,9 +443,48 @@ int ls_attendance_check_in_ex(const ls_geo_point* office, const char* office_nam
     out->longitude_deg = result.position.longitude_deg;
     out->altitude_m = result.position.altitude_m;
     copy_cstr(out->integrity, result.integrity);
+    out->integrity_risk_score = result.integrity_risk_score;
     copy_cstr(out->plain_text, result.plain_text);
     return 1;
   } catch (...) {
+    return 0;
+  }
+}
+
+int ls_integrity_evaluate(int integrity_flags, double trust, int gnss_wifi_imu_consistent,
+                          int server_time_verified, const char* algorithm_name,
+                          ls_integrity_decision* out) {
+  if (out == nullptr) return 0;
+  clear_last_error();
+  const std::string requested = optional_cstr(algorithm_name);
+  try {
+    location_sdk::IntegrityConfig config;
+    std::unique_ptr<location_sdk::IntegrityAlgorithm> evaluator =
+        location_sdk::AlgorithmRegistry::instance().create_integrity(requested, config);
+    if (!evaluator) {
+      const std::string resolved = requested.empty()
+                                       ? location_sdk::AlgorithmRegistry::instance().default_name(
+                                             location_sdk::AlgorithmCategory::kIntegrity)
+                                       : requested;
+      set_last_error("unknown integrity algorithm: " + resolved);
+      return 0;
+    }
+    location_sdk::IntegritySignals signals;
+    signals.flags = static_cast<std::uint32_t>(integrity_flags);
+    signals.trust = trust;
+    signals.gnss_wifi_imu_consistent = gnss_wifi_imu_consistent != 0;
+    signals.server_time_verified = server_time_verified != 0;
+    const location_sdk::IntegrityDecision decision = evaluator->evaluate(signals);
+    std::memset(out, 0, sizeof(*out));
+    out->allowed = decision.allowed ? 1 : 0;
+    out->risk_score = decision.risk_score;
+    copy_cstr(out->integrity, decision.integrity);
+    copy_cstr(out->reason, decision.reason);
+    out->observed_flags = static_cast<int>(decision.observed_flags);
+    out->blocking_flags = static_cast<int>(decision.blocking_flags);
+    return 1;
+  } catch (...) {
+    set_last_error("failed to evaluate integrity");
     return 0;
   }
 }

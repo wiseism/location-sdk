@@ -33,6 +33,10 @@ object AlgorithmCategory {
     const val FILTER = 2
     const val PDR = 3
     const val GEOFENCE = 4
+    const val CORRECTION = 5
+    const val SOURCE_POLICY = 6
+    const val INDOOR = 7
+    const val INTEGRITY = 8
 }
 
 /** One runtime-discoverable algorithm implementation. */

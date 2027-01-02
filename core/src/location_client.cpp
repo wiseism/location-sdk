@@ -32,7 +32,8 @@ std::string LocationSdk::default_algorithm_name(AlgorithmCategory category) {
 
 EngineConfig LocationSdk::default_config() { return EngineConfig{}; }
 
-LocationClient::LocationClient(const LocationClientConfig& config) : engine_(config.origin, config.engine) {}
+LocationClient::LocationClient(const LocationClientConfig& config)
+    : engine_(config.origin, config.engine), cloud_verifier_(config.cloud_verifier) {}
 
 void LocationClient::reset() {
   engine_.reset();
@@ -67,6 +68,29 @@ LocationEstimate LocationClient::ingest_nmea(std::string_view line, double times
 }
 
 LocationEstimate LocationClient::ingest_imu(const ImuSample& sample) { return engine_.ingest_imu(sample); }
+
+IndoorState LocationClient::ingest_environment(const EnvironmentSample& sample) {
+  return engine_.ingest_environment(sample);
+}
+
+CloudGeofenceResponse LocationClient::verify_fence_cloud(const std::string& fence_id,
+                                                         const GeoPoint& position, double timestamp_s,
+                                                         double accuracy_m,
+                                                         const std::string& integrity) const {
+  if (!cloud_verifier_) {
+    CloudGeofenceResponse response;
+    response.status = CloudVerificationStatus::kDisabled;
+    response.reason = "no_cloud_verifier";
+    return response;
+  }
+  CloudGeofenceRequest request;
+  request.fence_id = fence_id;
+  request.position = position;
+  request.timestamp_s = timestamp_s;
+  request.accuracy_m = accuracy_m;
+  request.integrity = integrity;
+  return cloud_verifier_->verify(request);
+}
 
 std::vector<GeofenceEvent> LocationClient::poll_events(std::size_t max_events) {
   if (max_events == 0 || pending_events_.empty()) return {};

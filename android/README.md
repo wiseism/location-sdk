@@ -24,7 +24,7 @@ engine.close()
 
 权限、后台保活、厂商定位策略适配属于宿主 App 职责，不在核心库内处理。
 
-## 统一对外 API（v0.3.0，Mars 风格）
+## 统一对外 API（v0.4.0，Mars 风格）
 
 ```kotlin
 val client = LocationSdk.createClient(
@@ -50,7 +50,7 @@ client.close()
 
 详见 [../docs/unified_api.md](../docs/unified_api.md)。
 
-## 可插拔算法（v0.3.0）
+## 可插拔算法（v0.4.0）
 
 ```kotlin
 val engine = LocationEngine(

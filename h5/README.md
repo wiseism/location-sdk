@@ -50,7 +50,7 @@ profile，再由 `check_browser_report.cjs` 校验并输出报告（artifact
   `test=1&autoPunch=1&mockLat=...&mockLon=...&mockAddress=...` 测试参数），
   由 `h5/test/check_attendance_dom.cjs` 校验 UI 区块、结果、中文街道地址与响应式布局。
 
-## 统一对外 API（v0.3.0，Mars 风格）
+## 统一对外 API（v0.4.0，Mars 风格）
 
 ```ts
 const sdk = await LocationSdk.load('/wasm/location_sdk.js');
@@ -79,7 +79,7 @@ client.close();
 
 详见 [../docs/unified_api.md](../docs/unified_api.md)。
 
-## 可插拔算法（v0.3.0）
+## 可插拔算法（v0.4.0）
 
 ```js
 const mod = await createLocationSdkModule();

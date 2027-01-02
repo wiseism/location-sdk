@@ -159,7 +159,7 @@ int main(int argc, const char *argv[]) {
         NSMutableArray<NSString *> *unifiedFailureSteps = [NSMutableArray array];
 #define UCHECK(condition, label) \
     do { if (!(condition)) { [unifiedFailureSteps addObject:label]; } } while (0)
-        UCHECK([[LSLocationSdk version] isEqualToString:@"0.3.0"], @"version");
+        UCHECK([[LSLocationSdk version] isEqualToString:@"0.4.0"], @"version");
         UCHECK([[LSLocationSdk defaultPlugins].filter isEqualToString:@"kalman_cv"],
                @"defaultPlugins");
         UCHECK([LSLocationSdk availableAlgorithms].count >= 10, @"catalog");

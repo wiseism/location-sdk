@@ -90,7 +90,7 @@ enum ls_geofence_state {
   LS_GEOFENCE_STATE_NOT_FOUND = -1
 };
 
-/// Returns library version string, e.g. "0.3.0".
+/// Returns library version string, e.g. "0.4.0".
 const char* ls_version(void);
 
 /// Returns a thread-local diagnostic for the last failed call. Empty on success.
@@ -102,7 +102,11 @@ enum ls_algorithm_category {
   LS_ALGORITHM_FUSION = 1,
   LS_ALGORITHM_FILTER = 2,
   LS_ALGORITHM_PDR = 3,
-  LS_ALGORITHM_GEOFENCE = 4
+  LS_ALGORITHM_GEOFENCE = 4,
+  LS_ALGORITHM_CORRECTION = 5,
+  LS_ALGORITHM_SOURCE_POLICY = 6,
+  LS_ALGORITHM_INDOOR = 7,
+  LS_ALGORITHM_INTEGRITY = 8
 };
 
 /// Metadata for one registered algorithm implementation.
@@ -133,6 +137,13 @@ ls_engine* ls_engine_create_with_config(const ls_geo_point* origin, const ls_eng
 ls_engine* ls_engine_create_with_plugin_names(const ls_geo_point* origin, const ls_engine_config* config,
                                               const char* outlier, const char* fusion, const char* filter,
                                               const char* pdr, const char* geofence);
+/// Extended engine factory adding correction, source policy and indoor plugins.
+/// NULL/empty names select each category's default.
+ls_engine* ls_engine_create_with_plugin_names_v2(const ls_geo_point* origin, const ls_engine_config* config,
+                                                 const char* outlier, const char* fusion,
+                                                 const char* filter, const char* pdr,
+                                                 const char* geofence, const char* correction,
+                                                 const char* source_policy, const char* indoor);
 /// Copy the active plugin name for a category into out. Returns 1 on success.
 int ls_engine_plugin_name(const ls_engine* engine, int category, char* out, int out_size);
 void ls_engine_destroy(ls_engine* engine);
@@ -161,6 +172,24 @@ int ls_engine_ingest_imu(ls_engine* engine, double timestamp_s, double ax, doubl
 /// Drain queued geofence events. Returns number of events written (0..max_events).
 int ls_engine_poll_geofence_events(ls_engine* engine, ls_geofence_event* out_events, int max_events);
 
+/// Indoor/floor state (mirrors location_sdk::IndoorState).
+typedef struct ls_indoor_state {
+  int valid;
+  int floor_known;
+  int floor;
+  int indoor;
+  double indoor_confidence;
+  double relative_altitude_m;
+  double pressure_hpa;
+} ls_indoor_state;
+
+/// Feed a barometric pressure sample. `indoor_hint`: -1 unknown, 0 outdoor, 1 indoor.
+/// Returns 1 when arguments were valid (inspect out->valid for plugin output).
+int ls_engine_ingest_barometer(ls_engine* engine, double timestamp_s, double pressure_hpa,
+                               int indoor_hint, ls_indoor_state* out);
+/// Copy the latest indoor/floor state. Returns 1 on success.
+int ls_engine_indoor_state(const ls_engine* engine, ls_indoor_state* out);
+
 /// Attendance integrity flags (mirrors location_sdk::AttendanceIntegrityFlag).
 enum ls_attendance_integrity_flag {
   LS_INTEGRITY_OK = 0,
@@ -169,8 +198,26 @@ enum ls_attendance_integrity_flag {
   LS_INTEGRITY_USB_DEBUGGING = 1 << 2,
   LS_INTEGRITY_EMULATOR = 1 << 3,
   LS_INTEGRITY_ROOTED_OR_JAILBROKEN = 1 << 4,
-  LS_INTEGRITY_VIRTUAL_LOCATION_APP = 1 << 5
+  LS_INTEGRITY_VIRTUAL_LOCATION_APP = 1 << 5,
+  LS_INTEGRITY_VPN_OR_PROXY = 1 << 6,
+  LS_INTEGRITY_MOCK_TIME = 1 << 7
 };
+
+/// Integrity evaluation decision (mirrors location_sdk::IntegrityDecision).
+typedef struct ls_integrity_decision {
+  int allowed;
+  double risk_score;
+  char integrity[64];  ///< first observed issue or "ok"
+  char reason[64];     ///< first blocking reason or "ok"
+  int observed_flags;
+  int blocking_flags;
+} ls_integrity_decision;
+
+/// Evaluate anti-cheat signals using the named integrity plugin (NULL/empty
+/// selects the default). Returns 1 on success, 0 on invalid args/unknown plugin.
+int ls_integrity_evaluate(int integrity_flags, double trust, int gnss_wifi_imu_consistent,
+                          int server_time_verified, const char* algorithm_name,
+                          ls_integrity_decision* out);
 
 /// Attendance check-in result (mirrors location_sdk::AttendanceResult).
 typedef struct ls_attendance_result {
@@ -189,6 +236,7 @@ typedef struct ls_attendance_result {
   double altitude_m;
   char integrity[64];    ///< "ok" or first flagged integrity issue
   char plain_text[1024]; ///< Tab-separated attendance record without trailing newline
+  double integrity_risk_score;  ///< heuristic risk in [0, 1] (appended for ABI compatibility)
 } ls_attendance_result;
 
 /// Run one attendance check-in using LocationSDK's AttendanceService.

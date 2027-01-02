@@ -12,7 +12,7 @@ async function main() {
   const createLocationSdkModule = require(path.resolve(modulePath));
   const mod = await createLocationSdkModule();
 
-  assert.strictEqual(mod.sdkVersion(), '0.3.0');
+  assert.strictEqual(mod.sdkVersion(), '0.4.0');
 
   // Algorithm registry discovery and runtime plugin selection.
   const catalog = mod.algorithmCatalog();

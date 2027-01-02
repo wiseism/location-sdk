@@ -2,12 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/attendance.hpp"
+#include "location_sdk/cloud.hpp"
 #include "location_sdk/location_engine.hpp"
 
 namespace location_sdk {
@@ -25,6 +27,8 @@ struct FenceOptions {
 struct LocationClientConfig {
   GeoPoint origin{};
   EngineConfig engine{};
+  /// Optional cloud fence/audit verifier. Null keeps cloud evaluation disabled.
+  std::shared_ptr<CloudFenceVerifier> cloud_verifier;
 };
 
 /// Module-level metadata and discovery helpers shared by all platform facades.
@@ -62,6 +66,13 @@ class LocationClient {
   LocationEstimate ingest(const PositionMeasurement& measurement);
   LocationEstimate ingest_nmea(std::string_view line, double timestamp_s);
   LocationEstimate ingest_imu(const ImuSample& sample);
+  IndoorState ingest_environment(const EnvironmentSample& sample);
+
+  /// Optional cloud-side fence evaluation/audit. Returns kDisabled when no
+  /// verifier is configured; otherwise delegates to the configured provider.
+  CloudGeofenceResponse verify_fence_cloud(const std::string& fence_id, const GeoPoint& position,
+                                           double timestamp_s, double accuracy_m,
+                                           const std::string& integrity = "ok") const;
 
   /// Drain up to max_events queued geofence transitions.
   std::vector<GeofenceEvent> poll_events(std::size_t max_events = 8);
@@ -72,6 +83,7 @@ class LocationClient {
 
  private:
   LocationEngine engine_;
+  std::shared_ptr<CloudFenceVerifier> cloud_verifier_;
   std::vector<GeofenceEvent> pending_events_;
 };
 

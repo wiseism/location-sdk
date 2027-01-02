@@ -177,6 +177,10 @@ public enum AlgorithmCategory: Int32 {
     case filter = 2
     case pdr = 3
     case geofence = 4
+    case correction = 5
+    case sourcePolicy = 6
+    case indoor = 7
+    case integrity = 8
 }
 
 public struct AlgorithmInfo {

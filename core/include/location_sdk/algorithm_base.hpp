@@ -14,6 +14,10 @@ enum class AlgorithmCategory : std::uint8_t {
   kFilter = 2,
   kPdr = 3,
   kGeofence = 4,
+  kCorrection = 5,
+  kSourcePolicy = 6,
+  kIndoor = 7,
+  kIntegrity = 8,
 };
 
 inline const char* to_string(AlgorithmCategory category) noexcept {
@@ -28,6 +32,14 @@ inline const char* to_string(AlgorithmCategory category) noexcept {
       return "pdr";
     case AlgorithmCategory::kGeofence:
       return "geofence";
+    case AlgorithmCategory::kCorrection:
+      return "correction";
+    case AlgorithmCategory::kSourcePolicy:
+      return "source_policy";
+    case AlgorithmCategory::kIndoor:
+      return "indoor";
+    case AlgorithmCategory::kIntegrity:
+      return "integrity";
   }
   return "unknown";
 }
@@ -52,6 +64,22 @@ inline bool algorithm_category_from_string(std::string_view name, AlgorithmCateg
   }
   if (name == "geofence") {
     *out = AlgorithmCategory::kGeofence;
+    return true;
+  }
+  if (name == "correction") {
+    *out = AlgorithmCategory::kCorrection;
+    return true;
+  }
+  if (name == "source_policy") {
+    *out = AlgorithmCategory::kSourcePolicy;
+    return true;
+  }
+  if (name == "indoor") {
+    *out = AlgorithmCategory::kIndoor;
+    return true;
+  }
+  if (name == "integrity") {
+    *out = AlgorithmCategory::kIntegrity;
     return true;
   }
   return false;
@@ -88,6 +116,14 @@ inline constexpr const char* kPdrDefault = "weinberg_pdr";
 inline constexpr const char* kPdrFixedStride = "fixed_stride_pdr";
 inline constexpr const char* kGeofenceDefault = "hysteresis_sdf";
 inline constexpr const char* kGeofenceInstant = "instant_geofence";
+inline constexpr const char* kCorrectionDefault = "pass_through_correction";
+inline constexpr const char* kCorrectionEnuBias = "enu_bias_correction";
+inline constexpr const char* kSourcePolicyDefault = "strict_source_policy";
+inline constexpr const char* kSourcePolicyNetworkFallback = "network_fallback_policy";
+inline constexpr const char* kIndoorDefault = "pass_through_indoor";
+inline constexpr const char* kIndoorBarometricFloor = "barometric_floor_indoor";
+inline constexpr const char* kIntegrityDefault = "rule_based_integrity";
+inline constexpr const char* kIntegrityStrict = "strict_integrity";
 
 }  // namespace algorithm_names
 

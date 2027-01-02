@@ -162,7 +162,7 @@ struct AttendanceSmoke {
                                     radiusM: 0, integrity: "ok"))
 
         // Unified cross-platform facade: LocationSdk + LocationClient.
-        expect(LocationSdk.version == "0.3.0", "unexpected SDK version \(LocationSdk.version)")
+        expect(LocationSdk.version == "0.4.0", "unexpected SDK version \(LocationSdk.version)")
         expect(LocationSdk.defaultPlugins().filter == "kalman_cv", "default plugins mismatch")
         expect(LocationSdk.availableAlgorithms().contains { $0.name == "kalman_cv_fixed_q" },
                "unified catalog missing alternative filter")

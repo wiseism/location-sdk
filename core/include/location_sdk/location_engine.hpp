@@ -8,12 +8,15 @@
 
 #include "location_sdk/algorithm_base.hpp"
 #include "location_sdk/coordinates.hpp"
+#include "location_sdk/correction.hpp"
 #include "location_sdk/fusion.hpp"
 #include "location_sdk/geofence.hpp"
+#include "location_sdk/indoor.hpp"
 #include "location_sdk/kalman_filter.hpp"
 #include "location_sdk/nmea.hpp"
 #include "location_sdk/outlier_detector.hpp"
 #include "location_sdk/pdr.hpp"
+#include "location_sdk/source_policy.hpp"
 #include "location_sdk/types.hpp"
 
 namespace location_sdk {
@@ -23,6 +26,9 @@ struct EngineConfig {
   OutlierConfig outlier;
   FusionConfig fusion;
   PdrConfig pdr;
+  CorrectionConfig correction;
+  SourcePolicyConfig source_policy;
+  IndoorConfig indoor;
   /// Only measurements within this age (seconds) are fused together; older
   /// measurements still constrain the filter through the Kalman state.
   double fusion_window_s = 0.75;
@@ -40,6 +46,9 @@ struct EngineConfig {
   std::string filter_algorithm = algorithm_names::kFilterDefault;
   std::string pdr_algorithm = algorithm_names::kPdrDefault;
   std::string geofence_algorithm = algorithm_names::kGeofenceDefault;
+  std::string correction_algorithm = algorithm_names::kCorrectionDefault;
+  std::string source_policy_algorithm = algorithm_names::kSourcePolicyDefault;
+  std::string indoor_algorithm = algorithm_names::kIndoorDefault;
 };
 
 struct LocationEstimate {
@@ -99,6 +108,11 @@ class LocationEngine {
   /// estimate is returned on step detection (valid=false otherwise).
   LocationEstimate ingest_imu(const ImuSample& sample);
 
+  /// Feed an environment sample (currently barometric pressure) to the
+  /// configured indoor plugin. Returns the latest indoor/floor state.
+  IndoorState ingest_environment(const EnvironmentSample& sample);
+  const IndoorState& indoor_state() const noexcept { return indoor_state_; }
+
   /// Offline smoothing over the recorded filter history (RTS smoother).
   std::vector<FilterAlgorithm::SmoothedEstimate> smooth() const { return filter_->smooth(); }
 
@@ -108,6 +122,9 @@ class LocationEngine {
   const NmeaParser& nmea_parser() const noexcept { return nmea_; }
   const OutlierAlgorithm& outlier_detector() const noexcept { return *outlier_; }
   const FusionAlgorithm& fusion_algorithm() const noexcept { return *fusion_; }
+  const CorrectionAlgorithm& correction_algorithm() const noexcept { return *correction_; }
+  const SourcePolicyAlgorithm& source_policy_algorithm() const noexcept { return *source_policy_; }
+  const IndoorAlgorithm& indoor_algorithm() const noexcept { return *indoor_; }
   const FusionConfig& fusion_config() const noexcept { return config_.fusion; }
   const EngineConfig& config() const noexcept { return config_; }
 
@@ -130,12 +147,18 @@ class LocationEngine {
   std::unique_ptr<FusionAlgorithm> fusion_;
   std::unique_ptr<FilterAlgorithm> filter_;
   std::unique_ptr<PdrAlgorithm> pdr_;
+  std::unique_ptr<CorrectionAlgorithm> correction_;
+  std::unique_ptr<SourcePolicyAlgorithm> source_policy_;
+  std::unique_ptr<IndoorAlgorithm> indoor_;
+  IndoorState indoor_state_;
   NmeaParser nmea_;
   std::vector<LocalMeasurement> recent_;
   std::vector<GeofenceEntry> geofences_;
   bool has_last_fix_ = false;
   double last_fix_timestamp_s_ = 0.0;
   double last_fix_accuracy_m_ = 20.0;
+  bool has_last_gnss_fix_ = false;
+  double last_gnss_timestamp_s_ = 0.0;
 };
 
 }  // namespace location_sdk

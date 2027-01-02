@@ -35,7 +35,7 @@ std::string checked_nmea(const std::string& body) {
 }  // namespace
 
 TEST_CASE(unified_sdk_metadata_and_defaults) {
-  CHECK(std::strcmp(LocationSdk::version(), "0.3.0") == 0);
+  CHECK(std::strcmp(LocationSdk::version(), "0.4.0") == 0);
   const std::vector<AlgorithmDescriptor> catalog = LocationSdk::available_algorithms();
   CHECK_GE(catalog.size(), static_cast<std::size_t>(10));
   CHECK_EQ(LocationSdk::default_algorithm_name(AlgorithmCategory::kOutlier),

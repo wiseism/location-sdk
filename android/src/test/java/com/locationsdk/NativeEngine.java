@@ -53,7 +53,7 @@ public final class NativeEngine {
     public static void main(String[] args) {
         System.loadLibrary("location_sdk_jni");
 
-        check("0.3.0".equals(nativeVersion()), "unexpected native version: " + nativeVersion());
+        check("0.4.0".equals(nativeVersion()), "unexpected native version: " + nativeVersion());
         check("hampel_speed_gate\nweighted_irls\nkalman_cv\nweinberg_pdr\nhysteresis_sdf".equals(
                 nativeDefaultPlugins()), "unexpected default plugins: " + nativeDefaultPlugins());
 

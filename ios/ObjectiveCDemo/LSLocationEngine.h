@@ -11,6 +11,10 @@ typedef NS_ENUM(NSInteger, LSAlgorithmCategory) {
     LSAlgorithmCategoryFilter = 2,
     LSAlgorithmCategoryPdr = 3,
     LSAlgorithmCategoryGeofence = 4,
+    LSAlgorithmCategoryCorrection = 5,
+    LSAlgorithmCategorySourcePolicy = 6,
+    LSAlgorithmCategoryIndoor = 7,
+    LSAlgorithmCategoryIntegrity = 8,
 };
 
 typedef NS_ENUM(NSInteger, LSGeofenceState) {

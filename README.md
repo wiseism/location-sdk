@@ -1,10 +1,11 @@
 # Location SDK
 
-面向“智慧薪酬系统打卡定位”场景的全平台可插拔定位 SDK（v0.3.0）。
+面向“智慧薪酬系统打卡定位”场景的全平台可插拔定位 SDK（v0.4.0）。
 
 **核心特性**：C++17 核心算法只在 `core/` 实现一次；Android（Kotlin + JNI）、
 iOS（Swift / Objective-C）、H5（TypeScript + WASM/embind）通过稳定 C ABI 复用。
-异常点门控、多源融合、卡尔曼滤波、PDR、电子围栏五类算法均为可插拔插件：
+异常点门控、多源融合、卡尔曼滤波、PDR、电子围栏、高精度差分修正、网络定位兜底策略、
+气压计室内楼层、考勤防作弊九类算法均为可插拔插件：
 构造引擎时按名称选择，运行时支持算法目录发现、当前插件查询与 C++ 自定义插件注册；
 不传名时自动使用默认实现，保持旧接口与数值结果兼容。
 
@@ -18,6 +19,9 @@ iOS（Swift / Objective-C）、H5（TypeScript + WASM/embind）通过稳定 C AB
 - 接口文档：[docs/api.md](docs/api.md)
 - 算法说明：[docs/algorithms.md](docs/algorithms.md)
 - 考勤打卡：[docs/attendance.md](docs/attendance.md)
+- 六项必补能力设计：[docs/must-have-capabilities-design.md](docs/must-have-capabilities-design.md)
+- 六项必补能力任务清单：[docs/must-have-capabilities-tasks.md](docs/must-have-capabilities-tasks.md)
+- 六项必补能力操作手册：[docs/must-have-capabilities-runbook.md](docs/must-have-capabilities-runbook.md)
 
 ---
 

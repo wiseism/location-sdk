@@ -7,7 +7,7 @@
 #include "test_framework.hpp"
 
 TEST_CASE(c_api_version_and_lifecycle) {
-  CHECK(std::strcmp(ls_version(), "0.3.0") == 0);
+  CHECK(std::strcmp(ls_version(), "0.4.0") == 0);
   const ls_geo_point origin{31.8206, 117.2272, 30.0};
   ls_engine* engine = ls_engine_create(&origin);
   CHECK(engine != nullptr);

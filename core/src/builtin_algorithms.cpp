@@ -133,6 +133,42 @@ void register_builtin_algorithms(AlgorithmRegistry& registry) {
         return std::make_unique<InstantGeofenceMonitor>(fence, config);
       },
       false);
+
+  registry.register_correction(
+      algorithm_names::kCorrectionDefault,
+      "Pass-through GNSS correction (no external service)",
+      [](const CorrectionConfig& config) { return std::make_unique<PassThroughCorrection>(config); }, true);
+  registry.register_correction(
+      algorithm_names::kCorrectionEnuBias,
+      "Apply configured ENU correction offsets and accuracy scale before fusion",
+      [](const CorrectionConfig& config) { return std::make_unique<EnuBiasCorrection>(config); }, false);
+
+  registry.register_source_policy(
+      algorithm_names::kSourcePolicyDefault,
+      "Accept every source with original trust and accuracy",
+      [](const SourcePolicyConfig& config) { return std::make_unique<StrictSourcePolicy>(config); }, true);
+  registry.register_source_policy(
+      algorithm_names::kSourcePolicyNetworkFallback,
+      "Use Wi-Fi/cell/BLE fallback with trust and accuracy scaling when GNSS is stale",
+      [](const SourcePolicyConfig& config) { return std::make_unique<NetworkFallbackPolicy>(config); }, false);
+
+  registry.register_indoor(
+      algorithm_names::kIndoorDefault,
+      "Indoor and floor estimation disabled",
+      [](const IndoorConfig& config) { return std::make_unique<PassThroughIndoor>(config); }, true);
+  registry.register_indoor(
+      algorithm_names::kIndoorBarometricFloor,
+      "Barometric relative altitude and hysteresis-based floor estimation",
+      [](const IndoorConfig& config) { return std::make_unique<BarometricFloorIndoor>(config); }, false);
+
+  registry.register_integrity(
+      algorithm_names::kIntegrityDefault,
+      "Rule-based anti-cheat flags, source consistency and trust threshold",
+      [](const IntegrityConfig& config) { return std::make_unique<RuleBasedIntegrity>(config); }, true);
+  registry.register_integrity(
+      algorithm_names::kIntegrityStrict,
+      "Strict anti-cheat: reject all known flags and unverified server time",
+      [](const IntegrityConfig& config) { return std::make_unique<StrictIntegrity>(config); }, false);
 }
 
 }  // namespace location_sdk

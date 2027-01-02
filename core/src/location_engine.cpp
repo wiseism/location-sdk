@@ -37,6 +37,12 @@ LocationEngine::LocationEngine(const GeoPoint& origin, const EngineConfig& confi
       resolved_name(config_.pdr_algorithm, registry.default_name(AlgorithmCategory::kPdr));
   config_.geofence_algorithm =
       resolved_name(config_.geofence_algorithm, registry.default_name(AlgorithmCategory::kGeofence));
+  config_.correction_algorithm =
+      resolved_name(config_.correction_algorithm, registry.default_name(AlgorithmCategory::kCorrection));
+  config_.source_policy_algorithm = resolved_name(config_.source_policy_algorithm,
+                                                  registry.default_name(AlgorithmCategory::kSourcePolicy));
+  config_.indoor_algorithm =
+      resolved_name(config_.indoor_algorithm, registry.default_name(AlgorithmCategory::kIndoor));
 
   outlier_ = registry.create_outlier(config_.outlier_algorithm, config_.outlier);
   if (!outlier_) {
@@ -57,17 +63,37 @@ LocationEngine::LocationEngine(const GeoPoint& origin, const EngineConfig& confi
   if (!registry.has(AlgorithmCategory::kGeofence, config_.geofence_algorithm)) {
     throw std::invalid_argument("unknown geofence algorithm: " + config_.geofence_algorithm);
   }
+  correction_ = registry.create_correction(config_.correction_algorithm, config_.correction);
+  if (!correction_) {
+    throw std::invalid_argument("unknown correction algorithm: " + config_.correction_algorithm);
+  }
+  source_policy_ =
+      registry.create_source_policy(config_.source_policy_algorithm, config_.source_policy);
+  if (!source_policy_) {
+    throw std::invalid_argument("unknown source_policy algorithm: " +
+                                config_.source_policy_algorithm);
+  }
+  indoor_ = registry.create_indoor(config_.indoor_algorithm, config_.indoor);
+  if (!indoor_) {
+    throw std::invalid_argument("unknown indoor algorithm: " + config_.indoor_algorithm);
+  }
 }
 
 void LocationEngine::reset() {
   outlier_->reset();
   filter_->reset();
   pdr_->reset();
+  correction_->reset();
+  source_policy_->reset();
+  indoor_->reset();
+  indoor_state_ = IndoorState{};
   nmea_.reset();
   recent_.clear();
   has_last_fix_ = false;
   last_fix_timestamp_s_ = 0.0;
   last_fix_accuracy_m_ = 20.0;
+  has_last_gnss_fix_ = false;
+  last_gnss_timestamp_s_ = 0.0;
   for (auto& entry : geofences_) entry.monitor->reset();
 }
 
@@ -183,13 +209,45 @@ LocationEstimate LocationEngine::ingest(const PositionMeasurement& measurement,
   rejected.measurement_accepted = false;
   rejected.outlier_rejected = true;
 
-  const LocalMeasurement local = to_local_measurement(measurement, origin_);
+  PositionMeasurement effective = measurement;
+  if (correction_) {
+    PositionMeasurement corrected;
+    CorrectionOutcome outcome;
+    if (correction_->correct(measurement, origin_, &corrected, &outcome)) {
+      effective = corrected;
+    }
+  }
+
+  if (source_policy_) {
+    SourcePolicyInput policy_input;
+    policy_input.timestamp_s = effective.timestamp_s;
+    policy_input.source = effective.source;
+    policy_input.accuracy_m = effective.horizontal_accuracy_m;
+    policy_input.trust = effective.trust;
+    policy_input.has_gnss_fix = has_last_gnss_fix_;
+    policy_input.gnss_age_s = has_last_gnss_fix_ ? effective.timestamp_s - last_gnss_timestamp_s_ : 0.0;
+    const SourcePolicyDecision policy = source_policy_->evaluate(policy_input);
+    if (!policy.accept) {
+      rejected.measurement_accepted = false;
+      rejected.outlier_rejected = false;
+      rejected.source = effective.source;
+      return rejected;
+    }
+    if (std::isfinite(policy.trust_scale) && policy.trust_scale > 0.0) {
+      effective.trust = std::max(0.0, std::min(1.0, effective.trust * policy.trust_scale));
+    }
+    if (std::isfinite(policy.accuracy_scale) && policy.accuracy_scale > 0.0) {
+      effective.horizontal_accuracy_m *= policy.accuracy_scale;
+    }
+  }
+
+  const LocalMeasurement local = to_local_measurement(effective, origin_);
   const double predicted_sigma = filter_->initialized() ? filter_->position_sigma_m() : 0.0;
   const TimedLocalPoint timed{local.timestamp_s, local.position_m, local.accuracy_m};
   const OutlierDecision decision = outlier_->check(timed, predicted_sigma);
   if (!decision.accept) {
     rejected.outlier_reason = decision.reason;
-    rejected.source = measurement.source;
+    rejected.source = effective.source;
     return rejected;
   }
 
@@ -232,8 +290,12 @@ LocationEstimate LocationEngine::ingest(const PositionMeasurement& measurement,
   LocationEstimate est = make_estimate(timestamp_s);
   est.measurement_accepted = true;
   est.nis = filter_->last_nis();
-  est.source = fused.contributing_sources > 1 ? PositionSource::kFused : measurement.source;
+  est.source = fused.contributing_sources > 1 ? PositionSource::kFused : effective.source;
   last_fix_accuracy_m_ = est.accuracy_m;
+  if (effective.source == PositionSource::kGnss) {
+    has_last_gnss_fix_ = true;
+    last_gnss_timestamp_s_ = timestamp_s;
+  }
 
   // Keep PDR anchored to the latest filtered position.
   pdr_->set_position(est.position_m);
@@ -288,6 +350,18 @@ LocationEstimate LocationEngine::ingest_imu(const ImuSample& sample) {
   out.source = PositionSource::kPdr;
   out.geo = local_to_geodetic(LocalPoint{out.position_m.x, out.position_m.y, 0.0}, origin_);
   return out;
+}
+
+IndoorState LocationEngine::ingest_environment(const EnvironmentSample& sample) {
+  if (indoor_) {
+    IndoorState next;
+    if (indoor_->update(sample, &next)) {
+      indoor_state_ = next;
+    } else {
+      indoor_state_ = indoor_->state();
+    }
+  }
+  return indoor_state_;
 }
 
 }  // namespace location_sdk
