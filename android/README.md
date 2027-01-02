@@ -2,7 +2,8 @@
 
 - `src/main/cpp/location_sdk_jni.cpp`：JNI 桥接，直接调用 `core/include/location_sdk/c_api.h`
 - `src/main/cpp/CMakeLists.txt`：通过 `add_subdirectory` 复用 `core/` 静态库
-- `src/main/java/com/locationsdk/LocationSdk.kt`：Kotlin API 包装
+- `src/main/java/com/locationsdk/LocationSdk.kt`：Kotlin 低层 API 包装
+- `src/main/java/com/locationsdk/UnifiedApi.kt`：全平台统一对外 API（`LocationSdk` / `LocationClient` / `AttendanceService`）
 
 ## 集成方式
 
@@ -23,7 +24,33 @@ engine.close()
 
 权限、后台保活、厂商定位策略适配属于宿主 App 职责，不在核心库内处理。
 
-## 可插拔算法（v0.2.0）
+## 统一对外 API（v0.3.0，Mars 风格）
+
+```kotlin
+val client = LocationSdk.createClient(
+    ClientConfig(
+        origin = GeoPoint(31.8206, 117.2272, 30.0),
+        plugins = EnginePlugins(filter = "kalman_cv_fixed_q", geofence = "instant_geofence"),
+        enablePdr = true
+    )
+) ?: error(LocationSdk.lastError())
+client.addCircleFence("office", Vec2(0.0, 0.0), 50.0)
+val est = client.ingest(
+    LocationSample(timestampS = 0.0, latitudeDeg = 31.8206,
+                   longitudeDeg = 117.2272, accuracyM = 5.0)
+)
+val events = client.pollEvents(8)
+val attendance = LocationSdk.createAttendanceService(
+    AttendanceConfig(GeoPoint(31.8206, 117.2272, 30.0), 50.0, "Hefei HQ")
+).checkIn(
+    AttendanceRequest("U1001", GeoPoint(31.8206, 117.2272, 30.0), 1700000000.0)
+)
+client.close()
+```
+
+详见 [../docs/unified_api.md](../docs/unified_api.md)。
+
+## 可插拔算法（v0.3.0）
 
 ```kotlin
 val engine = LocationEngine(

@@ -3,12 +3,12 @@
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "location_sdk/attendance.hpp"
 #include "location_sdk/c_api.h"
 
 namespace {
@@ -18,12 +18,17 @@ struct EstimateJs {
   double timestamp_s = 0.0;
   double east_m = 0.0;
   double north_m = 0.0;
+  double velocity_east_mps = 0.0;
+  double velocity_north_mps = 0.0;
   double accuracy_m = 0.0;
   double latitude_deg = 0.0;
   double longitude_deg = 0.0;
+  double altitude_m = 0.0;
+  double nis = 0.0;
   bool accepted = false;
   bool outlier_rejected = false;
   int outlier_reason = 0;
+  bool kalman_gated = false;
   bool pdr_only = false;
   int source = 0;
 };
@@ -54,18 +59,47 @@ struct EnginePluginsJs {
   std::string geofence;
 };
 
+struct AttendanceResultJs {
+  bool success = false;
+  std::string status;
+  std::string reason;
+  std::string user_id;
+  std::string timestamp;
+  std::string address;
+  std::string office_name;
+  double distance_m = 0.0;
+  double radius_m = 0.0;
+  double accuracy_m = 0.0;
+  double latitude_deg = 0.0;
+  double longitude_deg = 0.0;
+  double altitude_m = 0.0;
+  std::string integrity;
+  std::string plain_text;
+};
+
+std::string fixed_string(const char* data, std::size_t capacity) {
+  std::size_t length = 0;
+  while (length < capacity && data[length] != '\0') ++length;
+  return std::string(data, length);
+}
+
 EstimateJs convert_estimate(const ls_estimate& est) {
   EstimateJs out;
   out.valid = est.valid != 0;
   out.timestamp_s = est.timestamp_s;
   out.east_m = est.east_m;
   out.north_m = est.north_m;
+  out.velocity_east_mps = est.velocity_east_mps;
+  out.velocity_north_mps = est.velocity_north_mps;
   out.accuracy_m = est.accuracy_m;
   out.latitude_deg = est.geo.latitude_deg;
   out.longitude_deg = est.geo.longitude_deg;
+  out.altitude_m = est.geo.altitude_m;
+  out.nis = est.nis;
   out.accepted = est.measurement_accepted != 0;
   out.outlier_rejected = est.outlier_rejected != 0;
   out.outlier_reason = est.outlier_reason;
+  out.kalman_gated = est.kalman_gated != 0;
   out.pdr_only = est.pdr_only != 0;
   out.source = est.source;
   return out;
@@ -74,19 +108,33 @@ EstimateJs convert_estimate(const ls_estimate& est) {
 class Engine {
  public:
   Engine(double lat, double lon, double alt)
-      : Engine(lat, lon, alt, std::string(), std::string(), std::string(), std::string(), std::string()) {}
+      : Engine(lat, lon, alt, false, 0.0, 0.0, std::string(), std::string(), std::string(), std::string(),
+               std::string()) {}
 
   Engine(double lat, double lon, double alt, const std::string& outlier, const std::string& fusion,
+         const std::string& filter, const std::string& pdr, const std::string& geofence)
+      : Engine(lat, lon, alt, false, 0.0, 0.0, outlier, fusion, filter, pdr, geofence) {}
+
+  Engine(double lat, double lon, double alt, bool enable_pdr, double fusion_window_s,
+         double gnss_gap_pdr_after_s, const std::string& outlier, const std::string& fusion,
          const std::string& filter, const std::string& pdr, const std::string& geofence) {
     const ls_geo_point origin{lat, lon, alt};
+    ls_engine_config config{};
+    config.enable_pdr = enable_pdr ? 1 : 0;
+    config.fusion_window_s = fusion_window_s;
+    config.gnss_gap_pdr_after_s = gnss_gap_pdr_after_s;
     engine_ = ls_engine_create_with_plugin_names(
-        &origin, nullptr, outlier.empty() ? nullptr : outlier.c_str(),
+        &origin, &config, outlier.empty() ? nullptr : outlier.c_str(),
         fusion.empty() ? nullptr : fusion.c_str(), filter.empty() ? nullptr : filter.c_str(),
         pdr.empty() ? nullptr : pdr.c_str(), geofence.empty() ? nullptr : geofence.c_str());
   }
   ~Engine() { ls_engine_destroy(engine_); }
 
   bool valid() const { return engine_ != nullptr; }
+
+  void reset() {
+    if (engine_ != nullptr) ls_engine_reset(engine_);
+  }
 
   EnginePluginsJs activePlugins() const {
     EnginePluginsJs out;
@@ -134,6 +182,11 @@ class Engine {
                                           exit_margin_m) == 1;
   }
 
+  bool removeFence(const std::string& id) {
+    if (engine_ == nullptr) return false;
+    return ls_engine_remove_geofence(engine_, id.c_str()) == 1;
+  }
+
   int geofenceState(const std::string& id) const {
     return engine_ == nullptr ? LS_GEOFENCE_STATE_NOT_FOUND : ls_engine_geofence_state(engine_, id.c_str());
   }
@@ -148,6 +201,25 @@ class Engine {
     return convert_estimate(est);
   }
 
+  EstimateJs ingestNmea(const std::string& line, double timestamp_s) {
+    ls_estimate est;
+    std::memset(&est, 0, sizeof(est));
+    if (engine_ != nullptr) {
+      ls_engine_ingest_nmea(engine_, line.c_str(), timestamp_s, &est);
+    }
+    return convert_estimate(est);
+  }
+
+  EstimateJs ingestImu(double timestamp_s, double ax, double ay, double az, double gx, double gy,
+                       double gz) {
+    ls_estimate est;
+    std::memset(&est, 0, sizeof(est));
+    if (engine_ != nullptr) {
+      ls_engine_ingest_imu(engine_, timestamp_s, ax, ay, az, gx, gy, gz, &est);
+    }
+    return convert_estimate(est);
+  }
+
   std::vector<EventJs> pollEvents(int max_events) {
     std::vector<EventJs> out;
     if (engine_ == nullptr || max_events <= 0) return out;
@@ -156,7 +228,7 @@ class Engine {
     for (int i = 0; i < n; ++i) {
       const auto& ev = buffer[static_cast<std::size_t>(i)];
       EventJs js;
-      js.geofence_id.assign(ev.geofence_id, strnlen(ev.geofence_id, sizeof(ev.geofence_id)));
+      js.geofence_id = fixed_string(ev.geofence_id, sizeof(ev.geofence_id));
       js.type = ev.type;
       js.timestamp_ms = static_cast<double>(ev.timestamp_ms);
       js.east_m = ev.east_m;
@@ -188,8 +260,8 @@ std::vector<AlgorithmInfoJs> algorithmCatalog() {
     const ls_algorithm_info& info = infos[static_cast<std::size_t>(i)];
     AlgorithmInfoJs js;
     js.category = info.category;
-    js.name = info.name;
-    js.summary = info.description;
+    js.name = fixed_string(info.name, sizeof(info.name));
+    js.summary = fixed_string(info.description, sizeof(info.description));
     js.is_default = info.is_default != 0;
     out.push_back(std::move(js));
   }
@@ -210,35 +282,50 @@ EnginePluginsJs defaultPlugins() {
   return out;
 }
 
+AttendanceResultJs attendanceCheckInResult(double office_lat, double office_lon, double office_alt,
+                                           double radius_m, const std::string& office_name,
+                                           const std::string& user_id, double lat, double lon, double alt,
+                                           double timestamp_s, const std::string& timestamp_text,
+                                           double accuracy_m, int source, double trust,
+                                           int integrity_flags, const std::string& address_text) {
+  AttendanceResultJs out;
+  ls_geo_point office{office_lat, office_lon, office_alt};
+  ls_geo_point position{lat, lon, alt};
+  ls_attendance_result raw;
+  std::memset(&raw, 0, sizeof(raw));
+  if (!ls_attendance_check_in_ex(&office, office_name.c_str(), radius_m, user_id.c_str(), &position,
+                                 timestamp_s, timestamp_text.c_str(), accuracy_m, source, trust,
+                                 integrity_flags, address_text.c_str(), &raw)) {
+    return out;
+  }
+  out.success = raw.success != 0;
+  out.status = fixed_string(raw.status, sizeof(raw.status));
+  out.reason = fixed_string(raw.reason, sizeof(raw.reason));
+  out.user_id = fixed_string(raw.user_id, sizeof(raw.user_id));
+  out.timestamp = fixed_string(raw.timestamp, sizeof(raw.timestamp));
+  out.address = fixed_string(raw.address, sizeof(raw.address));
+  out.office_name = fixed_string(raw.office_name, sizeof(raw.office_name));
+  out.distance_m = raw.distance_m;
+  out.radius_m = raw.radius_m;
+  out.accuracy_m = raw.accuracy_m;
+  out.latitude_deg = raw.latitude_deg;
+  out.longitude_deg = raw.longitude_deg;
+  out.altitude_m = raw.altitude_m;
+  out.integrity = fixed_string(raw.integrity, sizeof(raw.integrity));
+  out.plain_text = fixed_string(raw.plain_text, sizeof(raw.plain_text));
+  return out;
+}
+
 std::string attendanceCheckIn(double office_lat, double office_lon, double office_alt,
                               double radius_m, const std::string& office_name,
                               const std::string& user_id, double lat, double lon, double alt,
                               double timestamp_s, const std::string& timestamp_text,
                               double accuracy_m, int source, double trust,
                               const std::string& address_text) {
-  location_sdk::AttendanceConfig config;
-  config.office.latitude_deg = office_lat;
-  config.office.longitude_deg = office_lon;
-  config.office.altitude_m = office_alt;
-  config.radius_m = radius_m;
-  config.office_name = office_name;
-
-  location_sdk::AttendancePunch punch;
-  punch.user_id = user_id;
-  punch.position.latitude_deg = lat;
-  punch.position.longitude_deg = lon;
-  punch.position.altitude_m = alt;
-  punch.timestamp_s = timestamp_s;
-  punch.timestamp_text = timestamp_text;
-  punch.horizontal_accuracy_m = accuracy_m;
-  punch.source = (source >= 0 && source <= 6)
-                     ? static_cast<location_sdk::PositionSource>(source)
-                     : location_sdk::PositionSource::kUnknown;
-  punch.trust = trust;
-  punch.address_text = address_text;
-
-  const location_sdk::AttendanceService service(config);
-  return service.check_in(punch).plain_text;
+  return attendanceCheckInResult(office_lat, office_lon, office_alt, radius_m, office_name, user_id,
+                                 lat, lon, alt, timestamp_s, timestamp_text, accuracy_m, source,
+                                 trust, LS_INTEGRITY_OK, address_text)
+      .plain_text;
 }
 
 }  // namespace
@@ -250,12 +337,17 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .field("timestampS", &EstimateJs::timestamp_s)
       .field("eastM", &EstimateJs::east_m)
       .field("northM", &EstimateJs::north_m)
+      .field("velocityEastMps", &EstimateJs::velocity_east_mps)
+      .field("velocityNorthMps", &EstimateJs::velocity_north_mps)
       .field("accuracyM", &EstimateJs::accuracy_m)
       .field("latitudeDeg", &EstimateJs::latitude_deg)
       .field("longitudeDeg", &EstimateJs::longitude_deg)
+      .field("altitudeM", &EstimateJs::altitude_m)
+      .field("nis", &EstimateJs::nis)
       .field("accepted", &EstimateJs::accepted)
       .field("outlierRejected", &EstimateJs::outlier_rejected)
       .field("outlierReason", &EstimateJs::outlier_reason)
+      .field("kalmanGated", &EstimateJs::kalman_gated)
       .field("pdrOnly", &EstimateJs::pdr_only)
       .field("source", &EstimateJs::source);
   value_object<EventJs>("GeofenceEvent")
@@ -278,22 +370,46 @@ EMSCRIPTEN_BINDINGS(location_sdk) {
       .field("filter", &EnginePluginsJs::filter)
       .field("pdr", &EnginePluginsJs::pdr)
       .field("geofence", &EnginePluginsJs::geofence);
+  value_object<AttendanceResultJs>("AttendanceResult")
+      .field("success", &AttendanceResultJs::success)
+      .field("status", &AttendanceResultJs::status)
+      .field("reason", &AttendanceResultJs::reason)
+      .field("userId", &AttendanceResultJs::user_id)
+      .field("timestamp", &AttendanceResultJs::timestamp)
+      .field("address", &AttendanceResultJs::address)
+      .field("officeName", &AttendanceResultJs::office_name)
+      .field("distanceM", &AttendanceResultJs::distance_m)
+      .field("radiusM", &AttendanceResultJs::radius_m)
+      .field("accuracyM", &AttendanceResultJs::accuracy_m)
+      .field("latitudeDeg", &AttendanceResultJs::latitude_deg)
+      .field("longitudeDeg", &AttendanceResultJs::longitude_deg)
+      .field("altitudeM", &AttendanceResultJs::altitude_m)
+      .field("integrity", &AttendanceResultJs::integrity)
+      .field("plainText", &AttendanceResultJs::plain_text);
   register_vector<EventJs>("GeofenceEventList");
   register_vector<AlgorithmInfoJs>("AlgorithmInfoList");
   class_<Engine>("Engine")
       .constructor<double, double, double>()
       .constructor<double, double, double, const std::string&, const std::string&,
                    const std::string&, const std::string&, const std::string&>()
+      .constructor<double, double, double, bool, double, double, const std::string&,
+                   const std::string&, const std::string&, const std::string&,
+                   const std::string&>()
       .function("valid", &Engine::valid)
+      .function("reset", &Engine::reset)
       .function("activePlugins", &Engine::activePlugins)
       .function("addCircleFence", &Engine::addCircleFence)
       .function("addPolygonFence", &Engine::addPolygonFence)
+      .function("removeFence", &Engine::removeFence)
       .function("geofenceState", &Engine::geofenceState)
       .function("ingest", &Engine::ingest)
+      .function("ingestNmea", &Engine::ingestNmea)
+      .function("ingestImu", &Engine::ingestImu)
       .function("pollEvents", &Engine::pollEvents);
   function("sdkVersion", &sdkVersion);
   function("lastError", &lastError);
   function("algorithmCatalog", &algorithmCatalog);
   function("defaultPlugins", &defaultPlugins);
   function("attendanceCheckIn", &attendanceCheckIn);
+  function("attendanceCheckInResult", &attendanceCheckInResult);
 }

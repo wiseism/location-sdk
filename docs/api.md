@@ -8,7 +8,7 @@
 
 | 函数 | 说明 |
 |---|---|
-| `const char* ls_version(void)` | 返回版本字符串，如 `"0.2.0"` |
+| `const char* ls_version(void)` | 返回版本字符串，如 `"0.3.0"` |
 | `const char* ls_last_error(void)` | 返回线程局部最近一次失败原因，成功创建后清空 |
 | `int ls_algorithm_count(void)` | 已注册算法总数（五类合计） |
 | `int ls_algorithm_list(ls_algorithm_info* out, int max_count)` | 写入算法描述符，返回写入条数 |
@@ -66,63 +66,99 @@ signed_distance_m, inside_probability, inside_duration_ms`。
 
 ## 2. C++ API
 
-`location_sdk::LocationEngine`（`location_engine.hpp`）提供与 C ABI 等价但更完整的
+除旧版 `location_engine.hpp` 外，`location_client.hpp` 提供统一对外门面：
+
+- `LocationSdk::version()` / `available_algorithms()` / `default_algorithm_name()` / `default_config()`
+- `LocationClientConfig { origin, engine }`
+- `LocationClient(config)`：`reset()`、`ingest`、`ingest_nmea`、`ingest_imu`、
+  `add_circle_fence`、`add_polygon_fence`、`remove_fence`、`has_fence`、`geofence_state`、
+  `poll_events(max_events)`
+- `FenceOptions { min_dwell_ms, exit_grace_ms, enter_margin_m, exit_margin_m }`
+
+`location_sdk::LocationEngine`（`location_engine.hpp`）继续提供与 C ABI 等价但更完整的
 C++ 接口（含 `ingest(NmeaSentence)`、`ingestImu`、RTS 平滑、直接访问各算法插件接口）。
 `EngineConfig` 新增五个插件名字段（`outlier_algorithm` / `fusion_algorithm` /
 `filter_algorithm` / `pdr_algorithm` / `geofence_algorithm`），空字符串取默认，
 未知名称构造函数抛 `std::invalid_argument`。C++ 宿主可用
 `AlgorithmRegistry::instance().register_*()` 注册自定义插件。
 C++ 类不跨 ABI 边界，仅限 C++ 宿主直接链接 `location_sdk::location_sdk` 使用。
+统一 API 与各端对照见 [unified_api.md](unified_api.md)。
 
 ## 3. Android（Kotlin）
 
-`com.locationsdk.LocationEngine(originLat, originLon, originAlt=0.0, plugins=EnginePlugins.default)`：
+统一入口（`UnifiedApi.kt`）：
 
-- `val activePlugins: EnginePlugins`（当前生效插件名）
-- `LocationEngine.availableAlgorithms(): List<AlgorithmInfo>`（目录发现）
-- 旧构造 `LocationEngine(lat, lon)` 仍使用默认插件；未知插件名抛 `IllegalArgumentException`，消息含 `ls_last_error()`
+- `LocationSdk.version()` / `lastError()` / `availableAlgorithms()` / `defaultPlugins()`
+- `LocationSdk.createClient(ClientConfig): LocationClient?`：未知插件返回 `null`，通过 `LocationSdk.lastError()` 获取原因
+- `LocationClient`：`isValid`、`activePlugins`、`reset()`、`ingest(LocationSample)`、`ingestNmea`、
+  `ingestImu`、`addCircleFence(id, center: Vec2, radiusM, options)`、`addPolygonFence`、`removeFence`、
+  `geofenceState`、`pollEvents(maxEvents)`、`close()`
+- `LocationSdk.createAttendanceService(AttendanceConfig).checkIn(AttendanceRequest): AttendanceResult?`
 
-- `addCircleFence(id, centerEastM, centerNorthM, radiusM, minDwellMs=0, exitGraceMs=0, enterMarginM=0.0, exitMarginM=0.0): Boolean`
-- `addPolygonFence(id, coordinates: DoubleArray, ...): Boolean`（`[x0,y0,x1,y1,...]`）
-- `geofenceState(id): Int`
-- `ingest(timestampS, lat, lon, alt=0.0, accuracyM, source=PositionSource.GNSS, trust=1.0): LocationEstimate?`
-- `pollEvent(): GeofenceEvent?`
-- `close()` / `AutoCloseable`
+低层 `com.locationsdk.LocationEngine(originLat, originLon, originAlt=0.0, plugins=EnginePlugins.default)`：
+`activePlugins`、`LocationEngine.availableAlgorithms()`、`addCircleFence`、`addPolygonFence`、
+`geofenceState`、`ingest`、`pollEvent()`、`reset()`、`close()`。旧构造
+`LocationEngine(lat, lon)` 仍使用默认插件；未知插件名抛 `IllegalArgumentException`，
+消息含 `ls_last_error()`。
 
 JNI 符号位于 `NativeEngine`，库名 `location_sdk_jni`；不保留全局引用，线程安全由调用方保证。
 
 ## 4. iOS（Swift / Objective-C）
 
-Swift `LocationEngine(origin: GeoOrigin, plugins: EnginePlugins = .default)`：
-`activePlugins() -> EnginePlugins?`、`isValid`、`LocationEngine.availableAlgorithms() -> [AlgorithmInfo]`，
-以及 `addCircleFence`、`ingest(...) -> LocationEstimate?`、`pollEvents(maxEvents:) -> [GeofenceEvent]`；
+Swift 统一入口：`LocationSdk.createClient(ClientConfig)` → `LocationClient`（`isValid`、
+`activePlugins`、`ingest`、`ingestNmea`、`ingestImu`、`addCircleFence(id:center:radiusM:options:)`、
+`addPolygonFence(id:vertices:options:)`、`removeFence`、`geofenceState`、`pollEvents(maxEvents:)`、
+`reset`、`close`）；数据结构 `GeoPoint`（`GeoOrigin` 兼容别名）、`Vec2`、`LocationSample`、
+`ImuSample`、`FenceOptions`、`LocationEstimate`、`GeofenceState`。`AttendanceService`
+接受 `AttendanceRequest`（旧名 `AttendancePunch` 仍可用）。
+
+旧版 `LocationEngine` 继续可用，并新增与统一 API 对应的 `reset`、`addPolygonFence`、
+`removeFence`、`geofenceState`、`ingestNmea`、`ingestImu`、`close`。
 模块通过 `CLocationSDK` modulemap 暴露 `c_api.h`。
 
-纯 Objective-C 见 `ios/ObjectiveCDemo/LSLocationEngine.h`：`LSLocationEnginePlugins`、
-`LSLocationEngine initWithOrigin:plugins:`、`activePlugins`、`isValid`、`creationError`、
-`+availableAlgorithms`；未知插件创建出 `isValid == NO` 的实例。
+纯 Objective-C 见 `ios/ObjectiveCDemo/LSLocationEngine.h`：新增
+`LSLocationSdk`、`LSLocationClient`、`LSLocationClientConfig`、`LSLocationSample`、
+`LSImuSample`、`LSVec2`、`LSFenceOptions`、`LSLocationEstimate`、`LSGeofenceEvent`，
+并在 `LSLocationEngine` 上补齐 ingest/围栏/reset/close 操作；未知插件创建失败时
+`isValid == NO`，`creationError` 包含具体插件名。
 
 ## 5. H5 / Web
 
-`h5/src/index.ts`：
+`h5/src/index.ts` 提供统一入口：
 
 ```ts
-const mod = await loadLocationSdk('/wasm/location_sdk.js');
-const client = new LocationClient(mod, 31.8206, 117.2272, 30, {
-  filter: 'kalman_cv_fixed_q',
-  geofence: 'instant_geofence',
+import { LocationSdk } from './index';
+
+const sdk = await LocationSdk.load('/wasm/location_sdk.js');
+const client = sdk.createClient({
+  origin: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  plugins: { filter: 'kalman_cv_fixed_q', geofence: 'instant_geofence' },
+  enablePdr: true,
 });
-client.addCircleFence('office', 0, 0, 50);
-const est = client.ingest(ts, lat, lon, alt, 5.0, 1);
+if (!client) throw new Error(sdk.lastError());
+client.addCircleFence('office', { eastM: 0, northM: 0 }, 50);
+const est = client.ingest({
+  timestampS: 0, latitudeDeg: 31.8206, longitudeDeg: 117.2272, accuracyM: 5.0,
+});
 const events = client.pollEvents();
-console.log(client.isValid, client.activePlugins);
-const catalog = LocationClient.availableAlgorithms(mod);
+const attendance = sdk.createAttendanceService({
+  office: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  radiusM: 50,
+  officeName: 'Hefei HQ',
+}).checkIn({
+  userId: 'U1001',
+  position: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  timestampS: 1700000000,
+  addressText: '安徽省合肥市蜀山区黄山路1号',
+});
 client.close();
 ```
 
-WASM 模块由 `emcmake cmake -S h5 -B build-h5 && cmake --build build-h5` 生成，导出
-`createLocationSdkModule`，embind 类 `Engine`（3 参数默认插件 / 8 参数插件选择）、
-`sdkVersion()`、`lastError()`、`algorithmCatalog()`、`defaultPlugins()`。
+WASM 模块由 `emcmake cmake -S h5 -B build-h5 && cmake --build build-h5` 生成，
+embind 类 `Engine`（3 参数默认插件 / 8 参数插件选择 / 11 参数完整配置），以及
+`valid()`、`reset()`、`removeFence()`、`ingestNmea()`、`ingestImu()`、
+`sdkVersion()`、`lastError()`、`algorithmCatalog()`、`defaultPlugins()`、
+`attendanceCheckIn()`、`attendanceCheckInResult()`。
 
 ## 6. Python 参考实现
 

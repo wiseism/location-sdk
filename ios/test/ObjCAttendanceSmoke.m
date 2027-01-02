@@ -155,6 +155,92 @@ int main(int argc, const char *argv[]) {
         }
         [cases addObject:@{@"name": @"pluggable_algorithm_registry", @"passed": @(pluginOK)}];
 
+        // Unified cross-platform facade: LSLocationSdk + LSLocationClient.
+        BOOL unifiedOK = [[LSLocationSdk version] isEqualToString:@"0.3.0"]
+            && [[LSLocationSdk defaultPlugins].filter isEqualToString:@"kalman_cv"]
+            && [LSLocationSdk availableAlgorithms].count >= 10;
+        LSLocationClientConfig *clientConfig =
+            [[LSLocationClientConfig alloc] initWithOrigin:office
+                                                   plugins:plugins
+                                                 enablePdr:YES
+                                             fusionWindowS:0.5
+                                           gnssGapPdrAfterS:2.0];
+        LSLocationClient *client = [LSLocationSdk createClientWithConfig:clientConfig];
+        unifiedOK = unifiedOK && client != nil && client.isValid;
+        if (client != nil) {
+            LSFenceOptions *circleOptions = [[LSFenceOptions alloc] init];
+            circleOptions.enterMarginM = 2.0;
+            circleOptions.exitMarginM = 2.0;
+            unifiedOK = unifiedOK
+                && [client addCircleFence:@"u_office" centerEast:0.0 centerNorth:0.0
+                                   radius:20.0 options:circleOptions];
+            NSArray<LSVec2 *> *vertices = @[
+                [[LSVec2 alloc] initWithEastM:-10 northM:-10],
+                [[LSVec2 alloc] initWithEastM:10 northM:-10],
+                [[LSVec2 alloc] initWithEastM:10 northM:10],
+                [[LSVec2 alloc] initWithEastM:-10 northM:10]
+            ];
+            unifiedOK = unifiedOK && [client addPolygonFence:@"u_poly" vertices:vertices options:nil];
+            LSLocationSample *sample = [[LSLocationSample alloc] initWithTimestampS:0.0
+                                                                        latitudeDeg:office.latitude
+                                                                       longitudeDeg:office.longitude
+                                                                          altitudeM:30.0
+                                                                          accuracyM:5.0
+                                                                             source:1
+                                                                              trust:1.0];
+            LSLocationEstimate *unifiedEstimate = [client ingestSample:sample];
+            unifiedOK = unifiedOK && unifiedEstimate != nil && unifiedEstimate.accepted;
+            NSArray<LSGeofenceEvent *> *unifiedEvents = [client pollEvents:8];
+            BOOL foundEnter = NO;
+            for (LSGeofenceEvent *event in unifiedEvents) {
+                if ([event.geofenceId isEqualToString:@"u_office"] && event.type == 1) {
+                    foundEnter = YES;
+                }
+            }
+            unifiedOK = unifiedOK && foundEnter
+                && [client geofenceState:@"u_poly"] == LSGeofenceStateInside
+                && [client removeFence:@"u_poly"]
+                && ![client removeFence:@"u_poly"];
+            [client reset];
+            unifiedOK = unifiedOK
+                && [client geofenceState:@"u_office"] == LSGeofenceStateUnknown;
+
+            NSString *nmeaBody = @"GNGGA,120000.00,3149.23600,N,11713.63200,E,1,12,0.9,30.0,M,-5.0,M,,";
+            unsigned char checksum = 0;
+            const char *bytes = nmeaBody.UTF8String;
+            for (size_t i = 0; bytes != NULL && bytes[i] != '\0'; ++i) {
+                checksum ^= (unsigned char)bytes[i];
+            }
+            NSString *nmeaLine = [NSString stringWithFormat:@"$%@*%02X", nmeaBody, checksum];
+            LSLocationEstimate *nmeaEstimate = [client ingestNmea:nmeaLine timestampS:10.0];
+            unifiedOK = unifiedOK && nmeaEstimate != nil && nmeaEstimate.valid;
+            LSImuSample *imu = [[LSImuSample alloc] initWithTimestampS:10.0
+                                                                    ax:0.0 ay:0.0 az:9.80665
+                                                                    gx:0.0 gy:0.0 gz:0.0];
+            unifiedOK = unifiedOK && [client ingestImu:imu] != nil;
+            [client close];
+            unifiedOK = unifiedOK && !client.isValid;
+        }
+        LSLocationEnginePlugins *badUnifiedPlugins =
+            [[LSLocationEnginePlugins alloc] initWithOutlier:@"no_such_plugin"
+                                                       fusion:@"weighted_irls"
+                                                       filter:@"kalman_cv"
+                                                          pdr:@"weinberg_pdr"
+                                                     geofence:@"hysteresis_sdf"];
+        LSLocationClientConfig *badUnifiedConfig =
+            [[LSLocationClientConfig alloc] initWithOrigin:office
+                                                   plugins:badUnifiedPlugins
+                                                 enablePdr:NO
+                                             fusionWindowS:0.0
+                                           gnssGapPdrAfterS:0.0];
+        unifiedOK = unifiedOK
+            && [LSLocationSdk createClientWithConfig:badUnifiedConfig] == nil
+            && [[LSLocationSdk lastError] containsString:@"no_such_plugin"];
+        if (!unifiedOK) {
+            [failures addObject:@"unified client API failed"];
+        }
+        [cases addObject:@{@"name": @"unified_client_api", @"passed": @(unifiedOK)}];
+
         NSDictionary *report = @{
             @"module": @"ios-objc",
             @"cases": cases,

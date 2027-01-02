@@ -1,13 +1,17 @@
 #include <jni.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "location_sdk/c_api.h"
 
 namespace {
+
+constexpr jsize kEstimateFieldCount = 17;
 
 std::string to_string(JNIEnv* env, jstring value) {
   if (value == nullptr) return {};
@@ -18,7 +22,43 @@ std::string to_string(JNIEnv* env, jstring value) {
   return out;
 }
 
+std::string format_double(double value) {
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "%.15g", value);
+  return std::string(buffer);
+}
+
 ls_engine* as_engine(jlong handle) { return reinterpret_cast<ls_engine*>(static_cast<intptr_t>(handle)); }
+
+jdoubleArray empty_estimate_array(JNIEnv* env) { return env->NewDoubleArray(0); }
+
+jdoubleArray make_estimate_array(JNIEnv* env, const ls_estimate* est) {
+  if (env == nullptr) return nullptr;
+  jdoubleArray out = env->NewDoubleArray(kEstimateFieldCount);
+  if (out == nullptr) return nullptr;
+  jdouble values[kEstimateFieldCount] = {0};
+  if (est != nullptr) {
+    values[0] = static_cast<jdouble>(est->valid);
+    values[1] = est->east_m;
+    values[2] = est->north_m;
+    values[3] = est->accuracy_m;
+    values[4] = est->geo.latitude_deg;
+    values[5] = est->geo.longitude_deg;
+    values[6] = static_cast<jdouble>(est->measurement_accepted);
+    values[7] = static_cast<jdouble>(est->outlier_reason);
+    values[8] = static_cast<jdouble>(est->source);
+    values[9] = est->timestamp_s;
+    values[10] = est->geo.altitude_m;
+    values[11] = est->velocity_east_mps;
+    values[12] = est->velocity_north_mps;
+    values[13] = est->nis;
+    values[14] = static_cast<jdouble>(est->outlier_rejected);
+    values[15] = static_cast<jdouble>(est->kalman_gated);
+    values[16] = static_cast<jdouble>(est->pdr_only);
+  }
+  env->SetDoubleArrayRegion(out, 0, kEstimateFieldCount, values);
+  return out;
+}
 
 }  // namespace
 
@@ -46,6 +86,44 @@ JNIEXPORT jlong JNICALL Java_com_locationsdk_NativeEngine_nativeCreateWithPlugin
       pdr_name.empty() ? nullptr : pdr_name.c_str(),
       geofence_name.empty() ? nullptr : geofence_name.c_str());
   return reinterpret_cast<jlong>(engine);
+}
+
+JNIEXPORT jlong JNICALL Java_com_locationsdk_NativeEngine_nativeCreateWithConfig(
+    JNIEnv* env, jclass, jdouble lat, jdouble lon, jdouble alt, jboolean enable_pdr,
+    jdouble fusion_window_s, jdouble gnss_gap_pdr_after_s, jstring outlier, jstring fusion,
+    jstring filter, jstring pdr, jstring geofence) {
+  const ls_geo_point origin{lat, lon, alt};
+  ls_engine_config config{};
+  config.enable_pdr = enable_pdr ? 1 : 0;
+  config.fusion_window_s = fusion_window_s;
+  config.gnss_gap_pdr_after_s = gnss_gap_pdr_after_s;
+  const std::string outlier_name = to_string(env, outlier);
+  const std::string fusion_name = to_string(env, fusion);
+  const std::string filter_name = to_string(env, filter);
+  const std::string pdr_name = to_string(env, pdr);
+  const std::string geofence_name = to_string(env, geofence);
+  ls_engine* engine = ls_engine_create_with_plugin_names(
+      &origin, &config, outlier_name.empty() ? nullptr : outlier_name.c_str(),
+      fusion_name.empty() ? nullptr : fusion_name.c_str(),
+      filter_name.empty() ? nullptr : filter_name.c_str(),
+      pdr_name.empty() ? nullptr : pdr_name.c_str(),
+      geofence_name.empty() ? nullptr : geofence_name.c_str());
+  return reinterpret_cast<jlong>(engine);
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeVersion(JNIEnv* env, jclass) {
+  return env->NewStringUTF(ls_version());
+}
+
+JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeDefaultPlugins(JNIEnv* env, jclass) {
+  std::string names;
+  for (int category = LS_ALGORITHM_OUTLIER; category <= LS_ALGORITHM_GEOFENCE; ++category) {
+    const char* name = ls_algorithm_default_name(category);
+    if (name == nullptr) return env->NewStringUTF("");
+    if (category != LS_ALGORITHM_OUTLIER) names += '\n';
+    names += name;
+  }
+  return env->NewStringUTF(names.c_str());
 }
 
 JNIEXPORT jstring JNICALL Java_com_locationsdk_NativeEngine_nativeLastError(JNIEnv* env, jclass) {
@@ -93,6 +171,10 @@ JNIEXPORT void JNICALL Java_com_locationsdk_NativeEngine_nativeDestroy(JNIEnv*, 
   ls_engine_destroy(as_engine(handle));
 }
 
+JNIEXPORT void JNICALL Java_com_locationsdk_NativeEngine_nativeReset(JNIEnv*, jclass, jlong handle) {
+  if (handle != 0) ls_engine_reset(as_engine(handle));
+}
+
 JNIEXPORT jboolean JNICALL Java_com_locationsdk_NativeEngine_nativeAddCircleFence(
     JNIEnv* env, jclass, jlong handle, jstring id, jdouble cx, jdouble cy, jdouble radius,
     jlong min_dwell_ms, jlong exit_grace_ms, jdouble enter_margin_m, jdouble exit_margin_m) {
@@ -123,6 +205,13 @@ JNIEXPORT jboolean JNICALL Java_com_locationsdk_NativeEngine_nativeAddPolygonFen
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_com_locationsdk_NativeEngine_nativeRemoveFence(
+    JNIEnv* env, jclass, jlong handle, jstring id) {
+  if (handle == 0) return JNI_FALSE;
+  const std::string fence_id = to_string(env, id);
+  return ls_engine_remove_geofence(as_engine(handle), fence_id.c_str()) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL Java_com_locationsdk_NativeEngine_nativeGeofenceState(JNIEnv* env, jclass,
                                                                              jlong handle, jstring id) {
   if (handle == 0) return LS_GEOFENCE_STATE_NOT_FOUND;
@@ -130,35 +219,43 @@ JNIEXPORT jint JNICALL Java_com_locationsdk_NativeEngine_nativeGeofenceState(JNI
   return ls_engine_geofence_state(as_engine(handle), fence_id.c_str());
 }
 
-// Returns double[9]: valid, east_m, north_m, accuracy_m, lat, lon, accepted, outlier_reason, source
 JNIEXPORT jdoubleArray JNICALL Java_com_locationsdk_NativeEngine_nativeIngest(
     JNIEnv* env, jclass, jlong handle, jdouble timestamp_s, jdouble lat, jdouble lon, jdouble alt,
     jdouble accuracy_m, jint source, jdouble trust) {
-  constexpr jsize kSize = 9;
-  jdoubleArray out = env->NewDoubleArray(kSize);
-  if (out == nullptr) return nullptr;
-  jdouble values[kSize] = {0};
-  if (handle != 0) {
-    ls_estimate est;
-    std::memset(&est, 0, sizeof(est));
-    if (ls_engine_ingest(as_engine(handle), timestamp_s, lat, lon, alt, accuracy_m, source, trust, &est)) {
-      values[0] = static_cast<jdouble>(est.valid);
-      values[1] = est.east_m;
-      values[2] = est.north_m;
-      values[3] = est.accuracy_m;
-      values[4] = est.geo.latitude_deg;
-      values[5] = est.geo.longitude_deg;
-      values[6] = static_cast<jdouble>(est.measurement_accepted);
-      values[7] = static_cast<jdouble>(est.outlier_reason);
-      values[8] = static_cast<jdouble>(est.source);
-    }
+  if (handle == 0) return empty_estimate_array(env);
+  ls_estimate est;
+  std::memset(&est, 0, sizeof(est));
+  if (!ls_engine_ingest(as_engine(handle), timestamp_s, lat, lon, alt, accuracy_m, source, trust, &est)) {
+    return empty_estimate_array(env);
   }
-  env->SetDoubleArrayRegion(out, 0, kSize, values);
-  return out;
+  return make_estimate_array(env, &est);
 }
 
-// Returns double[6]: type, timestamp_ms, east_m, north_m, signed_distance_m, inside_probability
-// id_out receives a double[6 + id length?] No: caller passes a String[] of length 1 to receive id.
+JNIEXPORT jdoubleArray JNICALL Java_com_locationsdk_NativeEngine_nativeIngestNmea(
+    JNIEnv* env, jclass, jlong handle, jstring line, jdouble timestamp_s) {
+  if (handle == 0 || line == nullptr) return empty_estimate_array(env);
+  const std::string nmea_line = to_string(env, line);
+  ls_estimate est;
+  std::memset(&est, 0, sizeof(est));
+  if (!ls_engine_ingest_nmea(as_engine(handle), nmea_line.c_str(), timestamp_s, &est)) {
+    return empty_estimate_array(env);
+  }
+  return make_estimate_array(env, &est);
+}
+
+JNIEXPORT jdoubleArray JNICALL Java_com_locationsdk_NativeEngine_nativeIngestImu(
+    JNIEnv* env, jclass, jlong handle, jdouble timestamp_s, jdouble ax, jdouble ay, jdouble az,
+    jdouble gx, jdouble gy, jdouble gz) {
+  if (handle == 0) return empty_estimate_array(env);
+  ls_estimate est;
+  std::memset(&est, 0, sizeof(est));
+  if (!ls_engine_ingest_imu(as_engine(handle), timestamp_s, ax, ay, az, gx, gy, gz, &est)) {
+    return empty_estimate_array(env);
+  }
+  return make_estimate_array(env, &est);
+}
+
+// Legacy single-event API: double[6] plus id in id_holder[0].
 JNIEXPORT jdoubleArray JNICALL Java_com_locationsdk_NativeEngine_nativePollEvent(
     JNIEnv* env, jclass, jlong handle, jobjectArray id_holder) {
   constexpr jsize kSize = 6;
@@ -182,6 +279,81 @@ JNIEXPORT jdoubleArray JNICALL Java_com_locationsdk_NativeEngine_nativePollEvent
     }
   }
   env->SetDoubleArrayRegion(out, 0, kSize, values);
+  return out;
+}
+
+// Unified event batch API: each element is
+// type\ttimestamp_ms\teast_m\tnorth_m\tsigned_distance_m\tinside_probability\tinside_duration_ms\tid
+JNIEXPORT jobjectArray JNICALL Java_com_locationsdk_NativeEngine_nativePollEvents(
+    JNIEnv* env, jclass, jlong handle, jint max_events) {
+  jclass string_class = env->FindClass("java/lang/String");
+  if (handle == 0 || max_events <= 0) {
+    return env->NewObjectArray(0, string_class, nullptr);
+  }
+  std::vector<ls_geofence_event> events(static_cast<std::size_t>(max_events));
+  const int count = ls_engine_poll_geofence_events(as_engine(handle), events.data(), max_events);
+  jobjectArray out = env->NewObjectArray(count, string_class, nullptr);
+  for (int i = 0; i < count; ++i) {
+    const ls_geofence_event& ev = events[static_cast<std::size_t>(i)];
+    std::ostringstream os;
+    os << ev.type << '\t' << ev.timestamp_ms << '\t' << ev.east_m << '\t' << ev.north_m << '\t'
+       << ev.signed_distance_m << '\t' << ev.inside_probability << '\t' << ev.inside_duration_ms
+       << '\t' << ev.geofence_id;
+    const std::string line = os.str();
+    jstring item = env->NewStringUTF(line.c_str());
+    env->SetObjectArrayElement(out, i, item);
+    env->DeleteLocalRef(item);
+  }
+  return out;
+}
+
+// Returns String[15]:
+// success, status, reason, user_id, timestamp, address, office_name,
+// distance_m, radius_m, accuracy_m, latitude_deg, longitude_deg, altitude_m,
+// integrity, plain_text
+JNIEXPORT jobjectArray JNICALL Java_com_locationsdk_NativeEngine_nativeAttendanceCheckIn(
+    JNIEnv* env, jclass, jdouble office_lat, jdouble office_lon, jdouble office_alt,
+    jdouble radius_m, jstring office_name, jstring user_id, jdouble lat, jdouble lon, jdouble alt,
+    jdouble timestamp_s, jstring timestamp_text, jdouble accuracy_m, jint source, jdouble trust,
+    jint integrity_flags, jstring address_text) {
+  jclass string_class = env->FindClass("java/lang/String");
+  const ls_geo_point office{office_lat, office_lon, office_alt};
+  const ls_geo_point position{lat, lon, alt};
+  const std::string office_name_str = to_string(env, office_name);
+  const std::string user_id_str = to_string(env, user_id);
+  const std::string timestamp_text_str = to_string(env, timestamp_text);
+  const std::string address_text_str = to_string(env, address_text);
+  ls_attendance_result raw;
+  std::memset(&raw, 0, sizeof(raw));
+  const int ok = ls_attendance_check_in_ex(
+      &office, office_name_str.c_str(), radius_m, user_id_str.c_str(), &position, timestamp_s,
+      timestamp_text_str.c_str(), accuracy_m, source, trust, integrity_flags,
+      address_text_str.c_str(), &raw);
+  if (!ok) return env->NewObjectArray(0, string_class, nullptr);
+
+  std::string fields[15];
+  fields[0] = raw.success != 0 ? "1" : "0";
+  fields[1] = raw.status;
+  fields[2] = raw.reason;
+  fields[3] = raw.user_id;
+  fields[4] = raw.timestamp;
+  fields[5] = raw.address;
+  fields[6] = raw.office_name;
+  fields[7] = format_double(raw.distance_m);
+  fields[8] = format_double(raw.radius_m);
+  fields[9] = format_double(raw.accuracy_m);
+  fields[10] = format_double(raw.latitude_deg);
+  fields[11] = format_double(raw.longitude_deg);
+  fields[12] = format_double(raw.altitude_m);
+  fields[13] = raw.integrity;
+  fields[14] = raw.plain_text;
+
+  jobjectArray out = env->NewObjectArray(15, string_class, nullptr);
+  for (int i = 0; i < 15; ++i) {
+    jstring item = env->NewStringUTF(fields[i].c_str());
+    env->SetObjectArrayElement(out, i, item);
+    env->DeleteLocalRef(item);
+  }
   return out;
 }
 

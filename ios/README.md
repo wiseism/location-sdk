@@ -60,7 +60,22 @@ if let est = engine.ingest(timestamp: Date().timeIntervalSince1970,
 两者都在 `.github/workflows/ios.yml` 中做 iOS SDK 级类型检查，并在 macOS host
 运行打卡 smoke tests（`ios_objc_attendance_report.json`、`ios_mixed_attendance_report.json`）。
 
-## 可插拔算法（v0.2.0）
+## 统一对外 API（v0.3.0，Mars 风格）
+
+- Swift：`LocationSdk.createClient(ClientConfig)` → `LocationClient`，统一
+  `ingest` / `ingestNmea` / `ingestImu` / `addCircleFence` / `addPolygonFence` /
+  `removeFence` / `geofenceState` / `pollEvents` / `reset` / `close`；
+  `GeoPoint`（`GeoOrigin` 兼容别名）、`Vec2`、`LocationSample`、`ImuSample`、
+  `FenceOptions`、`LocationEstimate` 为统一数据模型。
+- Objective-C：`LSLocationSdk`、`LSLocationClient`、`LSLocationClientConfig`、
+  `LSLocationSample`、`LSImuSample`、`LSVec2`、`LSFenceOptions`、
+  `LSLocationEstimate`、`LSGeofenceEvent`，与 Swift/C++/Android/H5 语义一一对应。
+- `AttendanceService` 接受 `AttendanceRequest`（旧 `AttendancePunch` 保留为类型别名）。
+- 旧的 `LocationEngine` / `LSLocationEngine` 插件与低层 API 保持兼容。
+
+详见 [../docs/unified_api.md](../docs/unified_api.md)。
+
+## 可插拔算法（v0.3.0）
 
 - Swift：`LocationEngine(origin:plugins:)` + `EnginePlugins`，`engine.activePlugins()`、
   `engine.isValid`、`LocationEngine.availableAlgorithms()`；未知插件返回无效引擎而非崩溃。

@@ -1,6 +1,6 @@
 # Location SDK
 
-面向“智慧薪酬系统打卡定位”场景的全平台可插拔定位 SDK（v0.2.0）。
+面向“智慧薪酬系统打卡定位”场景的全平台可插拔定位 SDK（v0.3.0）。
 
 **核心特性**：C++17 核心算法只在 `core/` 实现一次；Android（Kotlin + JNI）、
 iOS（Swift / Objective-C）、H5（TypeScript + WASM/embind）通过稳定 C ABI 复用。
@@ -8,6 +8,11 @@ iOS（Swift / Objective-C）、H5（TypeScript + WASM/embind）通过稳定 C AB
 构造引擎时按名称选择，运行时支持算法目录发现、当前插件查询与 C++ 自定义插件注册；
 不传名时自动使用默认实现，保持旧接口与数值结果兼容。
 
+**统一对外 API（Mars 风格）**：各端统一提供 `LocationSdk` → `LocationClient` →
+`AttendanceService` 门面，方法语义、配置对象、枚举值与错误模型一致；底层
+`LocationEngine` 与 C ABI 保留兼容。
+
+- 统一 API 与 Mars 架构对照：[docs/unified_api.md](docs/unified_api.md)
 - 插件架构与各端示例：[docs/plugins.md](docs/plugins.md)
 - 架构说明：[docs/architecture.md](docs/architecture.md)
 - 接口文档：[docs/api.md](docs/api.md)

@@ -12,7 +12,7 @@ async function main() {
   const createLocationSdkModule = require(path.resolve(modulePath));
   const mod = await createLocationSdkModule();
 
-  assert.strictEqual(mod.sdkVersion(), '0.2.0');
+  assert.strictEqual(mod.sdkVersion(), '0.3.0');
 
   // Algorithm registry discovery and runtime plugin selection.
   const catalog = mod.algorithmCatalog();
@@ -113,6 +113,45 @@ async function main() {
   assert.strictEqual(engine.addPolygonFence('bad', [0, 0, 1, 1], 0, 0, 0.0, 0.0), false);
 
   engine.delete();
+
+  // Unified client primitives: config constructor, reset/remove, NMEA/IMU and attendance result.
+  const configured = new mod.Engine(
+    31.8206, 117.2272, 30.0, true, 0.5, 2.0,
+    'speed_gate', 'weighted_mean', 'kalman_cv_fixed_q', 'fixed_stride_pdr', 'instant_geofence');
+  assert.strictEqual(configured.valid(), true);
+  assert.strictEqual(configured.addCircleFence('cfg', 0.0, 0.0, 20.0, 0, 0, 0.0, 0.0), true);
+  const configuredEst = configured.ingest(0.0, 31.8206, 117.2272, 30.0, 5.0, 1, 1.0);
+  assert.strictEqual(configuredEst.valid, true);
+  assert.strictEqual(configuredEst.accepted, true);
+  assert.strictEqual(typeof configuredEst.latitudeDeg, 'number');
+  assert.strictEqual(typeof configuredEst.velocityEastMps, 'number');
+  let configuredEvents = configured.pollEvents(4);
+  assert.strictEqual(configuredEvents.size(), 1);
+  configuredEvents.delete();
+  assert.strictEqual(configured.removeFence('cfg'), true);
+  assert.strictEqual(configured.removeFence('cfg'), false);
+  configured.reset();
+  const nmeaEst = configured.ingestNmea('$GNGGA,120000.00,3149.23600,N,11713.63200,E,1,12,0.9,30.0,M,-5.0,M,,*00', 1.0);
+  assert.strictEqual(typeof nmeaEst.valid, 'boolean');
+  const imuEst = configured.ingestImu(1.0, 0.0, 0.0, 9.80665, 0.0, 0.0, 0.0);
+  assert.strictEqual(typeof imuEst.valid, 'boolean');
+  configured.delete();
+
+  const attendance = mod.attendanceCheckInResult(
+    31.8206, 117.2272, 30.0, 50.0, 'Hefei HQ', 'U1001',
+    31.8206, 117.2272, 30.0, 1700000000.0, '', 5.0, 1, 1.0, 0, '安徽省合肥市蜀山区黄山路1号');
+  assert.strictEqual(attendance.success, true, `attendance=${JSON.stringify(attendance)}`);
+  assert.strictEqual(attendance.status, 'SUCCESS');
+  assert.strictEqual(attendance.address, '安徽省合肥市蜀山区黄山路1号');
+  assert.ok(Math.abs(attendance.distanceM) < 0.5, `distanceM=${attendance.distanceM}`);
+
+  const blocked = mod.attendanceCheckInResult(
+    31.8206, 117.2272, 30.0, 50.0, 'Hefei HQ', 'U1001',
+    31.8206, 117.2272, 30.0, 1700000001.0, '', 5.0, 1, 0.2, 1, '安徽省合肥市蜀山区黄山路1号');
+  assert.strictEqual(blocked.success, false);
+  assert.strictEqual(blocked.status, 'REJECTED_INTEGRITY');
+  assert.strictEqual(blocked.integrity, 'mock_location');
+
   console.log('H5 WASM smoke test OK');
 }
 

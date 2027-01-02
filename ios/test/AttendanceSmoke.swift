@@ -161,6 +161,72 @@ struct AttendanceSmoke {
                                     status: "PLUGINS", address: "plugins", distanceM: 0,
                                     radiusM: 0, integrity: "ok"))
 
+        // Unified cross-platform facade: LocationSdk + LocationClient.
+        expect(LocationSdk.version == "0.3.0", "unexpected SDK version \(LocationSdk.version)")
+        expect(LocationSdk.defaultPlugins().filter == "kalman_cv", "default plugins mismatch")
+        expect(LocationSdk.availableAlgorithms().contains { $0.name == "kalman_cv_fixed_q" },
+               "unified catalog missing alternative filter")
+        let unifiedConfig = ClientConfig(origin: office, plugins: pluginConfig,
+                                         enablePdr: true, fusionWindowS: 0.5,
+                                         gnssGapPdrAfterS: 2.0)
+        guard let client = LocationSdk.createClient(unifiedConfig) else {
+            expect(false, "unified createClient returned nil")
+            finishReport(cases: cases, failures: failures, reportPath: reportPath)
+            return
+        }
+        expect(client.isValid, "unified client should be valid")
+        expect(client.activePlugins?.filter == "kalman_cv_fixed_q",
+               "unified active plugins mismatch")
+        expect(client.addCircleFence(id: "u_office", center: Vec2(eastM: 0, northM: 0),
+                                     radiusM: 20.0,
+                                     options: FenceOptions(enterMarginM: 2.0, exitMarginM: 2.0)),
+               "unified addCircleFence failed")
+        expect(client.addPolygonFence(id: "u_poly", vertices: [
+            Vec2(eastM: -10, northM: -10), Vec2(eastM: 10, northM: -10),
+            Vec2(eastM: 10, northM: 10), Vec2(eastM: -10, northM: 10)
+        ]), "unified addPolygonFence failed")
+        let firstSample = LocationSample(timestampS: 0,
+                                         latitudeDeg: office.latitudeDeg,
+                                         longitudeDeg: office.longitudeDeg,
+                                         altitudeM: office.altitudeM,
+                                         accuracyM: 5.0)
+        let firstEstimate = client.ingest(firstSample)
+        expect(firstEstimate?.accepted == true, "unified ingest failed")
+        let firstEvents = client.pollEvents(maxEvents: 8)
+        expect(firstEvents.contains { $0.geofenceId == "u_office" && $0.type == 1 },
+               "unified pollEvents missing u_office ENTER")
+        expect(client.geofenceState(id: "u_poly") == .inside,
+               "unified polygon state should be inside")
+        expect(client.removeFence(id: "u_poly"), "unified removeFence failed")
+        expect(!client.removeFence(id: "u_poly"), "second unified removeFence should fail")
+        client.reset()
+        expect(client.geofenceState(id: "u_office") == .unknown,
+               "unified reset should clear fence state")
+        let nmeaBody = "GNGGA,120000.00,3149.23600,N,11713.63200,E,1,12,0.9,30.0,M,-5.0,M,,"
+        var checksum: UInt8 = 0
+        for byte in nmeaBody.utf8 { checksum = checksum ^ byte }
+        let nmeaLine = "$" + nmeaBody + "*" + String(format: "%02X", Int(checksum))
+        expect(client.ingestNmea(nmeaLine, timestampS: 10.0)?.valid == true,
+               "unified ingestNmea failed")
+        expect(client.ingestImu(ImuSample(timestampS: 10.0, ax: 0, ay: 0, az: 9.80665,
+                                          gx: 0, gy: 0, gz: 0)) != nil,
+               "unified ingestImu failed")
+        let badClient = LocationSdk.createClient(
+            ClientConfig(origin: office, plugins: EnginePlugins(outlier: "no_such_plugin")))
+        expect(badClient == nil, "unified createClient should reject unknown plugin")
+        expect(LocationSdk.lastError().contains("no_such_plugin"),
+               "unified lastError missing plugin name: \(LocationSdk.lastError())")
+        client.close()
+        expect(!client.isValid, "closed unified client should be invalid")
+        cases.append(AttendanceCase(name: "unified_client_api", passed: failures.isEmpty,
+                                    status: "UNIFIED", address: "client", distanceM: 0,
+                                    radiusM: 0, integrity: "ok"))
+
+        finishReport(cases: cases, failures: failures, reportPath: reportPath)
+    }
+
+    private static func finishReport(cases: [AttendanceCase], failures: [String],
+                                     reportPath: String) {
         let report = AttendanceReport(module: "ios-swift", cases: cases, passed: failures.isEmpty,
                                       failures: failures)
         let encoder = JSONEncoder()

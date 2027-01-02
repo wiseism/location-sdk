@@ -1,19 +1,42 @@
-/* TypeScript wrapper for the Emscripten WASM module built from h5/CMakeLists.txt. */
+/* TypeScript wrapper for the Emscripten WASM module built from h5/CMakeLists.txt.
+ *
+ * The public API mirrors the cross-platform LocationClient / LocationSdk /
+ * AttendanceService contract documented in docs/unified_api.md.
+ */
 
-export interface Estimate {
+export interface GeoPoint {
+  latitudeDeg: number;
+  longitudeDeg: number;
+  altitudeM?: number;
+}
+
+export interface Vec2 {
+  eastM: number;
+  northM: number;
+}
+
+export interface LocationEstimate {
   valid: boolean;
   timestampS: number;
   eastM: number;
   northM: number;
+  velocityEastMps: number;
+  velocityNorthMps: number;
   accuracyM: number;
   latitudeDeg: number;
   longitudeDeg: number;
+  altitudeM: number;
+  nis: number;
   accepted: boolean;
   outlierRejected: boolean;
   outlierReason: number;
+  kalmanGated: boolean;
   pdrOnly: boolean;
   source: number;
 }
+
+/** Backwards-compatible alias for the original wrapper type name. */
+export type Estimate = LocationEstimate;
 
 export interface GeofenceEvent {
   geofenceId: string;
@@ -32,6 +55,29 @@ export const AlgorithmCategory = {
   FILTER: 2,
   PDR: 3,
   GEOFENCE: 4,
+} as const;
+
+export const PositionSource = {
+  UNKNOWN: 0,
+  GNSS: 1,
+  WIFI: 2,
+  CELL: 3,
+  BLUETOOTH: 4,
+  PDR: 5,
+  FUSED: 6,
+} as const;
+
+export const GeofenceState = {
+  UNKNOWN: 0,
+  OUTSIDE: 1,
+  INSIDE: 2,
+  NOT_FOUND: -1,
+} as const;
+
+export const GeofenceEventType = {
+  NONE: 0,
+  ENTERED: 1,
+  EXITED: 2,
 } as const;
 
 export interface AlgorithmInfo {
@@ -57,14 +103,92 @@ export const DEFAULT_PLUGINS: Readonly<EnginePlugins> = Object.freeze({
   geofence: 'hysteresis_sdf',
 });
 
+export interface ClientConfig {
+  origin: GeoPoint;
+  plugins?: Partial<EnginePlugins>;
+  enablePdr?: boolean;
+  fusionWindowS?: number;
+  gnssGapPdrAfterS?: number;
+}
+
+export interface LocationSample {
+  timestampS: number;
+  latitudeDeg: number;
+  longitudeDeg: number;
+  altitudeM?: number;
+  accuracyM: number;
+  source?: number;
+  trust?: number;
+}
+
+export interface ImuSample {
+  timestampS: number;
+  ax: number;
+  ay: number;
+  az: number;
+  gx: number;
+  gy: number;
+  gz: number;
+}
+
+export interface FenceOptions {
+  minDwellMs?: number;
+  exitGraceMs?: number;
+  enterMarginM?: number;
+  exitMarginM?: number;
+}
+
+export interface AttendanceConfig {
+  office: GeoPoint;
+  radiusM?: number;
+  officeName?: string;
+}
+
+export interface AttendanceRequest {
+  userId: string;
+  position: GeoPoint;
+  timestampS: number;
+  timestampText?: string;
+  accuracyM?: number;
+  source?: number;
+  trust?: number;
+  integrityFlags?: number;
+  addressText?: string;
+}
+
+export interface AttendanceResult {
+  success: boolean;
+  status: string;
+  reason: string;
+  userId: string;
+  timestamp: string;
+  address: string;
+  officeName: string;
+  distanceM: number;
+  radiusM: number;
+  accuracyM: number;
+  latitudeDeg: number;
+  longitudeDeg: number;
+  altitudeM: number;
+  integrity: string;
+  plainText: string;
+}
+
 export interface AlgorithmInfoList {
   size(): number;
   get(index: number): AlgorithmInfo;
   delete(): void;
 }
 
+export interface GeofenceEventList {
+  size(): number;
+  get(index: number): GeofenceEvent;
+  delete(): void;
+}
+
 export interface WasmEngine {
   valid(): boolean;
+  reset(): void;
   activePlugins(): EnginePlugins;
   addCircleFence(
     id: string,
@@ -84,6 +208,7 @@ export interface WasmEngine {
     enterMarginM: number,
     exitMarginM: number
   ): boolean;
+  removeFence(id: string): boolean;
   geofenceState(id: string): number;
   ingest(
     timestampS: number,
@@ -93,8 +218,18 @@ export interface WasmEngine {
     accuracyM: number,
     source: number,
     trust: number
-  ): Estimate;
-  pollEvents(maxEvents: number): { size(): number; get(i: number): GeofenceEvent; delete(): void };
+  ): LocationEstimate;
+  ingestNmea(line: string, timestampS: number): LocationEstimate;
+  ingestImu(
+    timestampS: number,
+    ax: number,
+    ay: number,
+    az: number,
+    gx: number,
+    gy: number,
+    gz: number
+  ): LocationEstimate;
+  pollEvents(maxEvents: number): GeofenceEventList;
   delete(): void;
 }
 
@@ -105,6 +240,19 @@ export interface LocationSdkModule {
       lat: number,
       lon: number,
       alt: number,
+      outlier: string,
+      fusion: string,
+      filter: string,
+      pdr: string,
+      geofence: string
+    ): WasmEngine;
+    new (
+      lat: number,
+      lon: number,
+      alt: number,
+      enablePdr: boolean,
+      fusionWindowS: number,
+      gnssGapPdrAfterS: number,
       outlier: string,
       fusion: string,
       filter: string,
@@ -133,6 +281,24 @@ export interface LocationSdkModule {
     trust: number,
     addressText: string
   ): string;
+  attendanceCheckInResult(
+    officeLat: number,
+    officeLon: number,
+    officeAlt: number,
+    radiusM: number,
+    officeName: string,
+    userId: string,
+    lat: number,
+    lon: number,
+    alt: number,
+    timestampS: number,
+    timestampText: string,
+    accuracyM: number,
+    source: number,
+    trust: number,
+    integrityFlags: number,
+    addressText: string
+  ): AttendanceResult;
 }
 
 export type ModuleFactory = (options?: Record<string, unknown>) => Promise<LocationSdkModule>;
@@ -146,70 +312,113 @@ export async function loadLocationSdk(moduleUrl: string): Promise<LocationSdkMod
   return factory();
 }
 
-/** High-level helper mirroring the native multi-language API. */
+/** Cross-platform unified facade over a WASM engine instance. */
 export class LocationClient {
-  private engine: WasmEngine;
+  private engine: WasmEngine | null;
 
-  constructor(
-    private module: LocationSdkModule,
-    originLat: number,
-    originLon: number,
-    originAlt = 0,
-    plugins?: Partial<EnginePlugins>
-  ) {
-    if (plugins) {
-      const resolved: EnginePlugins = { ...DEFAULT_PLUGINS, ...plugins };
-      this.engine = new module.Engine(
-        originLat,
-        originLon,
-        originAlt,
-        resolved.outlier,
-        resolved.fusion,
-        resolved.filter,
-        resolved.pdr,
-        resolved.geofence
-      );
+  /** Prefer LocationSdk.createClient(); direct construction is for tests/embedding. */
+  constructor(engine: WasmEngine | null) {
+    if (engine && engine.valid()) {
+      this.engine = engine;
     } else {
-      this.engine = new module.Engine(originLat, originLon, originAlt);
+      if (engine) engine.delete();
+      this.engine = null;
     }
   }
 
-  /** True when the native engine accepted all selected plugins. */
   get isValid(): boolean {
-    return this.engine.valid();
+    return this.engine !== null;
   }
 
-  /** Active plugin names resolved by the native engine. */
-  get activePlugins(): EnginePlugins {
+  get activePlugins(): EnginePlugins | null {
+    if (!this.engine) return null;
     return { ...this.engine.activePlugins() };
   }
 
-  /** Discovery for all built-in and registered algorithm plugins. */
-  static availableAlgorithms(module: LocationSdkModule): AlgorithmInfo[] {
-    const list = module.algorithmCatalog();
-    const out: AlgorithmInfo[] = [];
-    for (let i = 0; i < list.size(); i += 1) out.push({ ...list.get(i) });
-    list.delete();
-    return out;
+  reset(): void {
+    this.engine?.reset();
   }
 
-  static defaultPlugins(module: LocationSdkModule): EnginePlugins {
-    return { ...module.defaultPlugins() };
+  ingest(sample: LocationSample): LocationEstimate | null {
+    if (!this.engine) return null;
+    return {
+      ...this.engine.ingest(
+        sample.timestampS,
+        sample.latitudeDeg,
+        sample.longitudeDeg,
+        sample.altitudeM ?? 0,
+        sample.accuracyM,
+        sample.source ?? PositionSource.GNSS,
+        sample.trust ?? 1.0
+      ),
+    };
   }
 
-  static lastError(module: LocationSdkModule): string {
-    return module.lastError();
+  ingestNmea(line: string, timestampS: number): LocationEstimate | null {
+    if (!this.engine) return null;
+    return { ...this.engine.ingestNmea(line, timestampS) };
   }
 
-  addCircleFence(id: string, cx: number, cy: number, radius: number, dwellMs = 0, graceMs = 0): boolean {
-    return this.engine.addCircleFence(id, cx, cy, radius, dwellMs, graceMs, 0, 0);
+  ingestImu(sample: ImuSample): LocationEstimate | null {
+    if (!this.engine) return null;
+    return {
+      ...this.engine.ingestImu(
+        sample.timestampS,
+        sample.ax,
+        sample.ay,
+        sample.az,
+        sample.gx,
+        sample.gy,
+        sample.gz
+      ),
+    };
   }
 
-  ingest(timestampS: number, lat: number, lon: number, alt: number, accuracyM: number, source = 1): Estimate {
-    return this.engine.ingest(timestampS, lat, lon, alt, accuracyM, source, 1.0);
+  addCircleFence(
+    id: string,
+    center: Vec2,
+    radiusM: number,
+    options: FenceOptions = {}
+  ): boolean {
+    if (!this.engine) return false;
+    return this.engine.addCircleFence(
+      id,
+      center.eastM,
+      center.northM,
+      radiusM,
+      options.minDwellMs ?? 0,
+      options.exitGraceMs ?? 0,
+      options.enterMarginM ?? 0,
+      options.exitMarginM ?? 0
+    );
+  }
+
+  addPolygonFence(id: string, vertices: Vec2[], options: FenceOptions = {}): boolean {
+    if (!this.engine) return false;
+    const xy: number[] = [];
+    for (const vertex of vertices) xy.push(vertex.eastM, vertex.northM);
+    return this.engine.addPolygonFence(
+      id,
+      xy,
+      options.minDwellMs ?? 0,
+      options.exitGraceMs ?? 0,
+      options.enterMarginM ?? 0,
+      options.exitMarginM ?? 0
+    );
+  }
+
+  removeFence(id: string): boolean {
+    if (!this.engine) return false;
+    return this.engine.removeFence(id);
+  }
+
+  geofenceState(id: string): number {
+    if (!this.engine) return GeofenceState.NOT_FOUND;
+    return this.engine.geofenceState(id);
   }
 
   pollEvents(maxEvents = 8): GeofenceEvent[] {
+    if (!this.engine) return [];
     const list = this.engine.pollEvents(maxEvents);
     const out: GeofenceEvent[] = [];
     for (let i = 0; i < list.size(); i += 1) out.push({ ...list.get(i) });
@@ -218,6 +427,102 @@ export class LocationClient {
   }
 
   close(): void {
-    this.engine.delete();
+    if (this.engine) {
+      this.engine.delete();
+      this.engine = null;
+    }
+  }
+}
+
+/** Stateless attendance check-in module using the same WASM module. */
+export class AttendanceService {
+  constructor(
+    private module: LocationSdkModule,
+    private config: AttendanceConfig
+  ) {}
+
+  checkIn(request: AttendanceRequest): AttendanceResult | null {
+    const office = this.config.office;
+    const position = request.position;
+    const raw = this.module.attendanceCheckInResult(
+      office.latitudeDeg,
+      office.longitudeDeg,
+      office.altitudeM ?? 0,
+      this.config.radiusM ?? 50,
+      this.config.officeName ?? '',
+      request.userId,
+      position.latitudeDeg,
+      position.longitudeDeg,
+      position.altitudeM ?? 0,
+      request.timestampS,
+      request.timestampText ?? '',
+      request.accuracyM ?? 10,
+      request.source ?? PositionSource.GNSS,
+      request.trust ?? 1.0,
+      request.integrityFlags ?? 0,
+      request.addressText ?? ''
+    );
+    if (!raw || !raw.status) return null;
+    return { ...raw };
+  }
+}
+
+/** Top-level entry point mirroring Mars-style module facades on all platforms. */
+export class LocationSdk {
+  private constructor(private module: LocationSdkModule) {}
+
+  static async load(moduleUrl: string): Promise<LocationSdk> {
+    return new LocationSdk(await loadLocationSdk(moduleUrl));
+  }
+
+  static fromModule(module: LocationSdkModule): LocationSdk {
+    return new LocationSdk(module);
+  }
+
+  version(): string {
+    return this.module.sdkVersion();
+  }
+
+  lastError(): string {
+    return this.module.lastError();
+  }
+
+  availableAlgorithms(): AlgorithmInfo[] {
+    const list = this.module.algorithmCatalog();
+    const out: AlgorithmInfo[] = [];
+    for (let i = 0; i < list.size(); i += 1) out.push({ ...list.get(i) });
+    list.delete();
+    return out;
+  }
+
+  defaultPlugins(): EnginePlugins {
+    return { ...this.module.defaultPlugins() };
+  }
+
+  createClient(config: ClientConfig): LocationClient | null {
+    const plugins: EnginePlugins = { ...DEFAULT_PLUGINS, ...(config.plugins ?? {}) };
+    const origin = config.origin;
+    const engine = new this.module.Engine(
+      origin.latitudeDeg,
+      origin.longitudeDeg,
+      origin.altitudeM ?? 0,
+      config.enablePdr ?? false,
+      config.fusionWindowS ?? 0.75,
+      config.gnssGapPdrAfterS ?? 3.0,
+      plugins.outlier,
+      plugins.fusion,
+      plugins.filter,
+      plugins.pdr,
+      plugins.geofence
+    );
+    if (!engine.valid()) {
+      engine.delete();
+      return null;
+    }
+    return new LocationClient(engine);
+  }
+
+  createAttendanceService(config: AttendanceConfig): AttendanceService {
+    return new AttendanceService(this.module, config);
   }
 }

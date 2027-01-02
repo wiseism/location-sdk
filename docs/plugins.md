@@ -1,4 +1,4 @@
-# 全平台可插拔算法 SDK（v0.2.0）
+# 全平台可插拔算法 SDK（v0.3.0）
 
 从 `sdk/pluggable-platform` 分支起，`location-sdk` 不再把算法写死在
 `LocationEngine` 的成员变量里，而是把每个算法抽象为可替换插件：引擎构造时按名称
@@ -235,16 +235,19 @@ const active = engine.activePlugins();
 TypeScript（`h5/src/index.ts`）：
 
 ```ts
-const client = new LocationClient(mod, 31.8206, 117.2272, 30, {
-  filter: 'kalman_cv_fixed_q',
-  geofence: 'instant_geofence',
+const sdk = await LocationSdk.load('/wasm/location_sdk.js');
+const client = sdk.createClient({
+  origin: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  plugins: { filter: 'kalman_cv_fixed_q', geofence: 'instant_geofence' },
 });
-console.log(client.isValid, client.activePlugins);
-const catalog = LocationClient.availableAlgorithms(mod);
+console.log(client?.isValid, client?.activePlugins);
+const catalog = sdk.availableAlgorithms();
 ```
 
 `new mod.Engine(lat, lon, alt)` 三参数形式仍使用默认插件；八参数形式按
-`outlier, fusion, filter, pdr, geofence` 顺序选择插件。
+`outlier, fusion, filter, pdr, geofence` 顺序选择插件；十一参数形式在插件前增加
+`enablePdr, fusionWindowS, gnssGapPdrAfterS` 完整引擎配置。统一 API 详见
+[unified_api.md](unified_api.md)。
 
 ## 9. 兼容性与错误语义
 
@@ -252,7 +255,7 @@ const catalog = LocationClient.availableAlgorithms(mod);
 |---|---|
 | 省略 plugins / 传 `NULL` / 空字符串 | 使用该类别默认插件 |
 | 名称已注册 | 创建对应插件实例 |
-| 名称未注册 | C++ 抛 `std::invalid_argument`；C ABI 返回 `NULL` 且 `ls_last_error()` 含名称；Android 抛异常；iOS/ObjC/H5 得到无效引擎并暴露错误 |
+| 名称未注册 | C++ 抛 `std::invalid_argument`；C ABI 返回 `NULL` 且 `ls_last_error()` 含名称；Android `LocationSdk.createClient` 返回 `null`（旧 `LocationEngine` 抛异常）；iOS/ObjC/H5 统一入口返回 `nil`/`null`，旧引擎得到无效对象并暴露错误 |
 | 重复注册同名插件 | 覆盖工厂，后续新引擎使用新实现；已创建引擎不受影响 |
 | `reset()` | 调用当前插件自身的 `reset()` |
 | 插件实例归属 | 每个引擎/围栏独占自己的插件实例，不共享状态 |

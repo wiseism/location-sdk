@@ -6,6 +6,7 @@
 | 文档 | 内容 |
 |---|---|
 | [architecture.md](architecture.md) | 分层架构、插件化设计、数据流、模块与文件、设计取舍 |
+| [unified_api.md](unified_api.md) | 全平台统一对外 API（Mars 风格）：LocationSdk / LocationClient / AttendanceService 语义对照、数据模型、各端示例与错误约定 |
 | [plugins.md](plugins.md) | 全平台可插拔算法 SDK：五类插件接口、内置算法、C++/C/Android/iOS/ObjC/H5 用法与扩展步骤 |
 | [algorithms.md](algorithms.md) | 各算法数学模型、参数与实现细节 |
 | [api.md](api.md) | C ABI 与各语言绑定接口说明 |
@@ -27,11 +28,11 @@ CI 共 4 条工作流：
   benchmark + 纯 C API 消费者（含插件 ABI）+ 考勤打卡 CLI 冒烟与纯文本记录 artifact）、
   `core-sanitizers`（ASan + UBSan 下重跑单测）、`python`（纯 Python 参考实现单测 +
   合成数据生成 + 离线回放）
-- `android.yml`：JDK 宿主侧 JNI 冒烟测试（含插件创建/目录/查询/错误诊断）+
-  整条轨迹 RMSE/CEP/围栏事件回归、`kotlinc` 编译检查、NDK 构建 arm64-v8a/x86_64
+- `android.yml`：JDK 宿主侧 JNI 冒烟测试（含插件创建/目录/查询/错误诊断、统一客户端配置/NMEA/IMU/考勤原语）+
+  整条轨迹 RMSE/CEP/围栏事件回归、`kotlinc` 编译检查（含 `UnifiedApi.kt`）、NDK 构建 arm64-v8a/x86_64
   并校验导出的 JNI 符号
 - `ios.yml`：CMake/Xcode 构建 iOS arm64 核心静态库，`swiftc -typecheck` 校验
   Swift 包装与 `CLocationSDK` modulemap，ObjC 插件封装类型检查，并在 macOS 宿主上运行
-  Swift/ObjC 插件冒烟与整条轨迹回归
-- `h5.yml`：Emscripten/embind 构建 WASM，Node 冒烟（含插件切换/目录/错误路径）+
+  Swift/ObjC 插件冒烟、统一客户端冒烟雾与整条轨迹回归
+- `h5.yml`：Emscripten/embind 构建 WASM，Node 冒烟（含插件切换/目录/错误路径、统一配置构造/NMEA/IMU/考勤结果）+
   整条轨迹回归，并用 headless Chromium 分别在 PC Web 与手机 Web profile 下运行浏览器轨迹回归

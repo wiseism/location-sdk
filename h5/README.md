@@ -50,7 +50,36 @@ profile，再由 `check_browser_report.cjs` 校验并输出报告（artifact
   `test=1&autoPunch=1&mockLat=...&mockLon=...&mockAddress=...` 测试参数），
   由 `h5/test/check_attendance_dom.cjs` 校验 UI 区块、结果、中文街道地址与响应式布局。
 
-## 可插拔算法（v0.2.0）
+## 统一对外 API（v0.3.0，Mars 风格）
+
+```ts
+const sdk = await LocationSdk.load('/wasm/location_sdk.js');
+const client = sdk.createClient({
+  origin: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  plugins: { filter: 'kalman_cv_fixed_q', geofence: 'instant_geofence' },
+  enablePdr: true,
+});
+if (!client) throw new Error(sdk.lastError());
+client.addCircleFence('office', { eastM: 0, northM: 0 }, 50);
+const est = client.ingest({
+  timestampS: 0, latitudeDeg: 31.8206, longitudeDeg: 117.2272, accuracyM: 5.0,
+});
+const events = client.pollEvents();
+const attendance = sdk.createAttendanceService({
+  office: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  radiusM: 50, officeName: 'Hefei HQ',
+}).checkIn({
+  userId: 'U1001',
+  position: { latitudeDeg: 31.8206, longitudeDeg: 117.2272, altitudeM: 30 },
+  timestampS: 1700000000,
+  addressText: '安徽省合肥市蜀山区黄山路1号',
+});
+client.close();
+```
+
+详见 [../docs/unified_api.md](../docs/unified_api.md)。
+
+## 可插拔算法（v0.3.0）
 
 ```js
 const mod = await createLocationSdkModule();
@@ -61,7 +90,6 @@ if (!engine.valid()) console.error(mod.lastError());
 console.log(engine.activePlugins(), mod.algorithmCatalog().size(), mod.defaultPlugins());
 ```
 
-TypeScript 的 `LocationClient` 支持可选 `plugins` 参数及
-`isValid` / `activePlugins` / `LocationClient.availableAlgorithms(mod)`；
-三参数 `new mod.Engine(lat, lon, alt)` 保持默认插件行为。详见
-[../docs/plugins.md](../docs/plugins.md)。
+三参数 `new mod.Engine(lat, lon, alt)` 保持默认插件行为；八参数选择插件，
+十一参数同时配置 `enablePdr, fusionWindowS, gnssGapPdrAfterS`。
+详见 [../docs/plugins.md](../docs/plugins.md)。

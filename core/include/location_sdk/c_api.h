@@ -90,7 +90,7 @@ enum ls_geofence_state {
   LS_GEOFENCE_STATE_NOT_FOUND = -1
 };
 
-/// Returns library version string, e.g. "0.2.0".
+/// Returns library version string, e.g. "0.3.0".
 const char* ls_version(void);
 
 /// Returns a thread-local diagnostic for the last failed call. Empty on success.

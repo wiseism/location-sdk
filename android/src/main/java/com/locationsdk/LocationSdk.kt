@@ -58,13 +58,21 @@ data class EnginePlugins(
 
 data class LocationEstimate(
     val valid: Boolean,
-    val eastM: Double,
-    val northM: Double,
-    val accuracyM: Double,
+    val timestampS: Double,
     val latitudeDeg: Double,
     val longitudeDeg: Double,
+    val altitudeM: Double,
+    val eastM: Double,
+    val northM: Double,
+    val velocityEastMps: Double,
+    val velocityNorthMps: Double,
+    val accuracyM: Double,
+    val nis: Double,
     val accepted: Boolean,
+    val outlierRejected: Boolean,
     val outlierReason: Int,
+    val kalmanGated: Boolean,
+    val pdrOnly: Boolean,
     val source: Int
 )
 
@@ -75,10 +83,11 @@ data class GeofenceEvent(
     val eastM: Double,
     val northM: Double,
     val signedDistanceM: Double,
-    val insideProbability: Double
+    val insideProbability: Double,
+    val insideDurationMs: Long = 0L
 )
 
-private object NativeEngine {
+internal object NativeEngine {
     init {
         System.loadLibrary("location_sdk_jni")
     }
@@ -88,10 +97,18 @@ private object NativeEngine {
         lat: Double, lon: Double, alt: Double,
         outlier: String?, fusion: String?, filter: String?, pdr: String?, geofence: String?
     ): Long
+    external fun nativeCreateWithConfig(
+        lat: Double, lon: Double, alt: Double,
+        enablePdr: Boolean, fusionWindowS: Double, gnssGapPdrAfterS: Double,
+        outlier: String?, fusion: String?, filter: String?, pdr: String?, geofence: String?
+    ): Long
+    external fun nativeVersion(): String
+    external fun nativeDefaultPlugins(): String
     external fun nativeLastError(): String
     external fun nativeAlgorithmCatalog(): String
     external fun nativePluginNames(handle: Long): String
     external fun nativeDestroy(handle: Long)
+    external fun nativeReset(handle: Long)
     external fun nativeAddCircleFence(
         handle: Long, id: String, cx: Double, cy: Double, radius: Double,
         minDwellMs: Long, exitGraceMs: Long, enterMarginM: Double, exitMarginM: Double
@@ -100,12 +117,25 @@ private object NativeEngine {
         handle: Long, id: String, coordinates: DoubleArray,
         minDwellMs: Long, exitGraceMs: Long, enterMarginM: Double, exitMarginM: Double
     ): Boolean
+    external fun nativeRemoveFence(handle: Long, id: String): Boolean
     external fun nativeGeofenceState(handle: Long, id: String): Int
     external fun nativeIngest(
         handle: Long, timestampS: Double, lat: Double, lon: Double, alt: Double,
         accuracyM: Double, source: Int, trust: Double
     ): DoubleArray
+    external fun nativeIngestNmea(handle: Long, line: String, timestampS: Double): DoubleArray
+    external fun nativeIngestImu(
+        handle: Long, timestampS: Double, ax: Double, ay: Double, az: Double,
+        gx: Double, gy: Double, gz: Double
+    ): DoubleArray
     external fun nativePollEvent(handle: Long, idHolder: Array<String?>): DoubleArray
+    external fun nativePollEvents(handle: Long, maxEvents: Int): Array<String>
+    external fun nativeAttendanceCheckIn(
+        officeLat: Double, officeLon: Double, officeAlt: Double, radiusM: Double,
+        officeName: String?, userId: String?, lat: Double, lon: Double, alt: Double,
+        timestampS: Double, timestampText: String?, accuracyM: Double, source: Int, trust: Double,
+        integrityFlags: Int, addressText: String?
+    ): Array<String>
 }
 
 /**
@@ -188,25 +218,18 @@ class LocationEngine @JvmOverloads constructor(
         return NativeEngine.nativeGeofenceState(handle, id)
     }
 
+    fun reset() {
+        checkOpen()
+        NativeEngine.nativeReset(handle)
+    }
+
     fun ingest(
         timestampS: Double, lat: Double, lon: Double, alt: Double = 0.0,
         accuracyM: Double, source: Int = PositionSource.GNSS, trust: Double = 1.0
     ): LocationEstimate? {
         checkOpen()
-        val values = NativeEngine.nativeIngest(
-            handle, timestampS, lat, lon, alt, accuracyM, source, trust
-        )
-        if (values.size < 9) return null
-        return LocationEstimate(
-            valid = values[0] != 0.0,
-            eastM = values[1],
-            northM = values[2],
-            accuracyM = values[3],
-            latitudeDeg = values[4],
-            longitudeDeg = values[5],
-            accepted = values[6] != 0.0,
-            outlierReason = values[7].toInt(),
-            source = values[8].toInt()
+        return parseEstimate(
+            NativeEngine.nativeIngest(handle, timestampS, lat, lon, alt, accuracyM, source, trust)
         )
     }
 
